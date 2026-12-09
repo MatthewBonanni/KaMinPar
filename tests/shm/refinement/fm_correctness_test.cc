@@ -16,12 +16,12 @@
 
 #include "kaminpar-shm/metrics.h"
 #include "kaminpar-shm/refinement/balancer/overload_balancer.h"
+#include "kaminpar-shm/refinement/catalog.h"
 #include "kaminpar-shm/refinement/fm/border_nodes.h"
-#include "kaminpar-shm/refinement/fm/fm_refiner.h"
 #include "kaminpar-shm/refinement/fm/probe_moves.h"
 #include "kaminpar-shm/refinement/fm/small_boundary.h"
-#include "kaminpar-shm/refinement/fm/unconstrained_fm_refiner.h"
 #include "kaminpar-shm/refinement/gains/compact_hashing_gain_cache.h"
+#include "kaminpar-shm/refinement/refiner.h"
 
 #include "kaminpar-common/timer.h"
 
@@ -194,9 +194,9 @@ TEST(FMCorrectnessTest, FullyPackedBlocksCanExchangeVertices) {
     ctx.refinement.kway_fm.num_seed_nodes = seeds;
     auto p_graph = make_p_graph(graph, 2, labels);
     const EdgeWeight before = metrics::edge_cut(p_graph);
-    UnconstrainedFMRefiner ufm({ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads});
-    ufm.initialize(p_graph.graph());
-    ufm.refine(p_graph, ctx.partition);
+    auto ufm = ufm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+    ufm->initialize(p_graph.graph());
+    ufm->refine(p_graph, ctx.partition);
     EXPECT_LT(metrics::edge_cut(p_graph), before) << "seed count " << seeds;
     check_weights(p_graph, ctx.partition);
   }
@@ -244,9 +244,9 @@ TEST(FMCorrectnessTest, CanRepairAnOverloadedPartitionWithNoCutEdges) {
   ctx.parallel.num_threads = 4;
   ctx.partition.setup(graph, 2, 0.03);
   ctx.partition.setup_min_block_weights({1, 1});
-  UnconstrainedFMRefiner refiner({ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads});
-  refiner.initialize(p_graph.graph());
-  refiner.refine(p_graph, ctx.partition);
+  auto refiner = ufm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+  refiner->initialize(p_graph.graph());
+  refiner->refine(p_graph, ctx.partition);
   EXPECT_EQ(metrics::edge_cut(p_graph), 0);
   check_weights(p_graph, ctx.partition);
 }
@@ -281,9 +281,9 @@ TEST(FMCorrectnessTest, ParallelRollbackScoresEdgesBetweenMovedVertices) {
   ctx.refinement.kway_fm.unconstrained_num_iterations = 0;
   ctx.refinement.kway_fm.num_seed_nodes = 16;
   ctx.refinement.kway_fm.minimal_parallelism = std::numeric_limits<int>::max();
-  UnconstrainedFMRefiner refiner({ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads});
-  refiner.initialize(p_graph.graph());
-  ASSERT_TRUE(refiner.refine(p_graph, ctx.partition));
+  auto refiner = ufm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+  refiner->initialize(p_graph.graph());
+  ASSERT_TRUE(refiner->refine(p_graph, ctx.partition));
   EXPECT_EQ(metrics::edge_cut(p_graph), 0);
   check_weights(p_graph, ctx.partition);
 }
@@ -324,9 +324,9 @@ TEST(FMCorrectnessTest, ConcurrentFMAndBalancerProduceFeasiblePartitions) {
         GainCacheStrategy::ON_THE_FLY,
         GainCacheStrategy::AUTO
     }[(repetition / 3) % 4];
-    FMRefiner refiner({ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads});
-    refiner.initialize(p_graph.graph());
-    arena.execute([&] { refiner.refine(p_graph, ctx.partition); });
+    auto refiner = fm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+    refiner->initialize(p_graph.graph());
+    arena.execute([&] { refiner->refine(p_graph, ctx.partition); });
     // Concurrent FM commits may briefly exceed upper bounds. The refinement pipeline
     // follows FM with the balancer before requiring a feasible partition.
     OverloadBalancer balancer;
@@ -378,9 +378,9 @@ TEST_P(FMConcurrentGainTest, AdjacentSearchesRemainConsistentWithCachedGains) {
         GainCacheStrategy::AUTO
     }[repetition % 4];
     auto p_graph = make_p_graph(graph, 2, partition);
-    FMRefiner refiner({ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads});
-    refiner.initialize(p_graph.graph());
-    arena.execute([&] { refiner.refine(p_graph, ctx.partition); });
+    auto refiner = fm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+    refiner->initialize(p_graph.graph());
+    arena.execute([&] { refiner->refine(p_graph, ctx.partition); });
     // Single-threaded gains are exact. Concurrent searches deliberately accept cached
     // gains, so their combined cut is allowed to increase.
     if (num_threads == 1) {
@@ -417,14 +417,14 @@ TEST(FMCorrectnessTest, ResetsAbortBetweenRefineCalls) {
   ctx.refinement.kway_fm.num_iterations = 1;
   ctx.refinement.kway_fm.num_seed_nodes = graph.n();
   ctx.refinement.kway_fm.minimal_parallelism = 1;
-  FMRefiner refiner({ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads});
-  refiner.initialize(p_graph.graph());
+  auto refiner = fm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+  refiner->initialize(p_graph.graph());
   for (int invocation = 0; invocation < 2; ++invocation) {
     SCOPED_TRACE(invocation);
     for (NodeID u = 0; u < leaves; ++u) {
       p_graph.set_block(u, 0);
     }
-    refiner.refine(p_graph, ctx.partition);
+    refiner->refine(p_graph, ctx.partition);
     EXPECT_EQ(metrics::edge_cut(p_graph), 0);
     check_weights(p_graph, ctx.partition);
   }
@@ -448,9 +448,9 @@ TEST(FMCorrectnessTest, CanReuseRefinerWithMoreBlocks) {
     partition[u] = u % 2;
   }
   auto first = make_p_graph(graph, 2, partition);
-  FMRefiner refiner({ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads});
-  refiner.initialize(first.graph());
-  refiner.refine(first, ctx.partition);
+  auto refiner = fm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+  refiner->initialize(first.graph());
+  refiner->refine(first, ctx.partition);
   check_weights(first, ctx.partition);
 
   ctx.partition.setup(graph, {5, 5, 5, 5});
@@ -458,7 +458,7 @@ TEST(FMCorrectnessTest, CanReuseRefinerWithMoreBlocks) {
     partition[u] = u % 4;
   }
   auto second = make_p_graph(graph, 4, partition);
-  refiner.refine(second, ctx.partition);
+  refiner->refine(second, ctx.partition);
   OverloadBalancer balancer;
   balancer.initialize(second.graph());
   balancer.refine(second, ctx.partition);
@@ -491,9 +491,9 @@ TEST(FMCorrectnessTest, CompletesProductiveSearchesBeyondInitialSeedNodes) {
   ctx.partition.setup(graph, {128, 257});
   ctx.refinement.kway_fm.num_iterations = 1;
   ctx.refinement.kway_fm.num_seed_nodes = 1;
-  FMRefiner refiner({ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads});
-  refiner.initialize(p_graph.graph());
-  EXPECT_TRUE(refiner.refine(p_graph, ctx.partition));
+  auto refiner = fm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+  refiner->initialize(p_graph.graph());
+  EXPECT_TRUE(refiner->refine(p_graph, ctx.partition));
   EXPECT_EQ(metrics::edge_cut(p_graph), 0);
   check_weights(p_graph, ctx.partition);
 }
@@ -535,13 +535,9 @@ TEST(FMCorrectnessTest, AutomaticSeedCountsMakeProgressInBothRefiners) {
     auto p_graph = make_p_graph(graph, 2, {0, 0, 0, 0, 1});
     std::unique_ptr<Refiner> refiner;
     if (unconstrained) {
-      refiner = std::make_unique<UnconstrainedFMRefiner>(
-          FMParameters{ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads}
-      );
+      refiner = ufm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
     } else {
-      refiner = std::make_unique<FMRefiner>(
-          FMParameters{ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads}
-      );
+      refiner = fm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
     }
     refiner->initialize(p_graph.graph());
     EXPECT_TRUE(refiner->refine(p_graph, ctx.partition));
@@ -574,9 +570,9 @@ TEST(FMCorrectnessTest, SparseUFMHonorsConfiguredOverloadLimit) {
   ctx.refinement.kway_fm.unconstrained_upper_bound = 1.0;
   auto p_graph = make_p_graph(graph, 2, {0, 0, 0, 0, 1});
   Timer::global().reset();
-  UnconstrainedFMRefiner refiner({ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads});
-  refiner.initialize(p_graph.graph());
-  refiner.refine(p_graph, ctx.partition);
+  auto refiner = ufm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+  refiner->initialize(p_graph.graph());
+  refiner->refine(p_graph, ctx.partition);
   const auto &root = Timer::global().tree();
   const auto fm = root.children_tbl.find("FM");
   ASSERT_NE(fm, root.children_tbl.end());
@@ -615,11 +611,9 @@ TEST(FMCorrectnessTest, StalledUnconstrainedRoundStillRunsConstrainedFallback) {
     ctx.refinement.kway_fm.unconstrained_min_improvement = threshold;
     auto p_graph = make_p_graph(graph, 2, {0, 0, 0, 0, 1});
     Timer::global().reset();
-    UnconstrainedFMRefiner refiner(
-        {ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads}
-    );
-    refiner.initialize(p_graph.graph());
-    refiner.refine(p_graph, ctx.partition);
+    auto refiner = ufm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+    refiner->initialize(p_graph.graph());
+    refiner->refine(p_graph, ctx.partition);
     const auto &fm = Timer::global().tree().children_tbl.at("FM");
     // One improving unconstrained round and one stalled round. A nonnegative
     // threshold also requests a constrained attempt; a negative value disables it.

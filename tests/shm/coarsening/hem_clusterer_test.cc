@@ -12,7 +12,8 @@
 #include "tests/shm/graph_factories.h"
 #include "tests/shm/graph_helpers.h"
 
-#include "kaminpar-shm/coarsening/clustering/hem_clusterer.h"
+#include "kaminpar-shm/coarsening/clusterer.h"
+#include "kaminpar-shm/coarsening/components.h"
 #include "kaminpar-shm/kaminpar.h"
 
 #include "kaminpar-common/datastructures/static_array.h"
@@ -24,11 +25,11 @@ namespace kaminpar::shm::testing {
 namespace {
 
 StaticArray<NodeID> compute_hem_clustering(Graph &graph, const NodeWeight max_cluster_weight) {
-  HEMClustering hem;
-  hem.set_max_cluster_weight(max_cluster_weight);
+  auto hem = hem_clusterer_component.make(ClusterCoarseningContext{});
+  hem->set_max_cluster_weight(max_cluster_weight);
 
   StaticArray<NodeID> clustering(graph.n(), static_array::noinit);
-  hem.compute_clustering(clustering, graph, true);
+  hem->compute_clustering(clustering, graph, true);
   return clustering;
 }
 
@@ -85,14 +86,14 @@ TEST(HEMClustererTest, TwoHopMatchesNodesWithCommonHeavyNeighbor) {
 
 TEST(HEMClustererTest, RespectsCommunities) {
   Graph graph = make_graph({0, 1, 2}, {1, 0});
-  HEMClustering hem;
-  hem.set_max_cluster_weight(2);
+  auto hem = hem_clusterer_component.make(ClusterCoarseningContext{});
+  hem->set_max_cluster_weight(2);
 
   const std::vector<NodeID> communities = {0, 1};
-  hem.set_communities(communities);
+  hem->set_communities(communities);
 
   StaticArray<NodeID> clustering(graph.n(), static_array::noinit);
-  hem.compute_clustering(clustering, graph, true);
+  hem->compute_clustering(clustering, graph, true);
 
   EXPECT_THAT(clustering[0], Eq(0));
   EXPECT_THAT(clustering[1], Eq(1));
@@ -100,12 +101,12 @@ TEST(HEMClustererTest, RespectsCommunities) {
 
 TEST(HEMClustererTest, RespectsDesiredClusterCount) {
   Graph graph = make_matching_graph(2);
-  HEMClustering hem;
-  hem.set_max_cluster_weight(2);
-  hem.set_desired_cluster_count(graph.n());
+  auto hem = hem_clusterer_component.make(ClusterCoarseningContext{});
+  hem->set_max_cluster_weight(2);
+  hem->set_desired_cluster_count(graph.n());
 
   StaticArray<NodeID> clustering(graph.n(), static_array::noinit);
-  hem.compute_clustering(clustering, graph, true);
+  hem->compute_clustering(clustering, graph, true);
 
   for (const NodeID u : graph.csr_graph().nodes()) {
     EXPECT_THAT(clustering[u], Eq(u));

@@ -80,9 +80,10 @@ protected:
   }
 
   static bool refine(const Context &ctx, PartitionedGraph &p_graph) {
-    JetRefiner refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
-    refiner.initialize(p_graph.graph());
-    return refiner.refine(p_graph, ctx.partition);
+    auto refiner =
+        make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+    refiner->initialize(p_graph.graph());
+    return refiner->refine(p_graph, ctx.partition);
   }
 
   std::unique_ptr<tbb::global_control> _control;
@@ -306,9 +307,10 @@ void refine_and_check(Graph &graph, const int threads) {
       }
       auto p_graph = make_p_graph(graph, 8, partition);
       const EdgeWeight before = metrics::edge_cut(p_graph);
-      JetRefiner refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
-      refiner.initialize(p_graph.graph());
-      refiner.refine(p_graph, ctx.partition);
+      auto refiner =
+          make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+      refiner->initialize(p_graph.graph());
+      refiner->refine(p_graph, ctx.partition);
       EXPECT_TRUE(metrics::is_balanced(p_graph, ctx.partition));
       EXPECT_LE(metrics::edge_cut(p_graph), before);
       std::vector<BlockWeight> weights(8, 0);
@@ -404,9 +406,10 @@ TEST(JetComponentTest, RejectsUnsupportedSharedGainCacheStrategy) {
   auto ctx = create_jet_context(1);
   ctx.refinement.jet.gain_cache_strategy = GainCacheStrategy::DENSE;
   ctx.partition.setup(graph, 2, 0.03);
-  JetRefiner refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
-  refiner.initialize(p_graph.graph());
-  EXPECT_THROW(refiner.refine(p_graph, ctx.partition), std::invalid_argument);
+  auto refiner =
+      make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+  refiner->initialize(p_graph.graph());
+  EXPECT_THROW(refiner->refine(p_graph, ctx.partition), std::invalid_argument);
 }
 
 TEST(JetComponentTest, SparseMatchesOnTheFlyAcrossTemperatureChangesOnSortedGraph) {
@@ -441,9 +444,10 @@ TEST(JetComponentTest, SparseMatchesOnTheFlyAcrossTemperatureChangesOnSortedGrap
       ctx.refinement.jet.final_gain_temp_on_fine_level = 0.9;
       ctx.partition.setup(graph, k, 0.1);
       KaMinPar::reseed(42);
-      JetRefiner refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
-      refiner.initialize(p_graph.graph());
-      refiner.refine(p_graph, ctx.partition);
+      auto refiner =
+          make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+      refiner->initialize(p_graph.graph());
+      refiner->refine(p_graph, ctx.partition);
       EXPECT_TRUE(metrics::is_feasible(p_graph, ctx.partition));
       const std::vector<BlockID> result(
           p_graph.raw_partition().begin(), p_graph.raw_partition().end()
@@ -464,7 +468,8 @@ TEST(JetComponentTest, ReusesCachesAcrossShrinkingAndGrowingGraphsAndBlockCounts
       auto ctx = create_jet_context(2);
       ctx.refinement.jet.gain_cache_strategy = cache;
       ctx.refinement.jet.num_iterations = 3;
-      JetRefiner retained(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+      auto retained =
+          make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
       for (const auto &[n, k] : std::vector<std::pair<NodeID, BlockID>>{
                {32, 4}, {128, 64}, {16, 2}, {96, 48}, {64, 8}
            }) {
@@ -491,14 +496,15 @@ TEST(JetComponentTest, ReusesCachesAcrossShrinkingAndGrowingGraphsAndBlockCounts
         ctx.partition.setup(graph, k, 0.1);
         auto p_graph = make_p_graph(graph, k, partition);
         KaMinPar::reseed(42);
-        retained.initialize(p_graph.graph());
-        retained.refine(p_graph, ctx.partition);
+        retained->initialize(p_graph.graph());
+        retained->refine(p_graph, ctx.partition);
 
         auto reference = make_p_graph(graph, k, partition);
-        JetRefiner fresh(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+        auto fresh =
+            make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
         KaMinPar::reseed(42);
-        fresh.initialize(reference.graph());
-        fresh.refine(reference, ctx.partition);
+        fresh->initialize(reference.graph());
+        fresh->refine(reference, ctx.partition);
         EXPECT_TRUE(metrics::is_feasible(p_graph, ctx.partition));
         for (NodeID u = 0; u < graph.n(); ++u) {
           EXPECT_EQ(p_graph.block(u), reference.block(u));
@@ -521,7 +527,8 @@ TEST(JetComponentTest, ReusesSparseCacheWhenPackedDegreeBucketsAndBlockCountsCha
     ctx.refinement.jet.num_iterations = 4;
     ctx.refinement.kway_fm.k_based_high_degree_threshold = 1;
     ctx.refinement.kway_fm.constant_high_degree_threshold = 0;
-    JetRefiner retained(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+    auto retained =
+        make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
     for (const auto &[n, k, radius] :
          std::vector<Instance>{{64, 16, 1}, {96, 24, 3}, {32, 8, 1}, {128, 32, 2}, {48, 12, 1}}) {
       SCOPED_TRACE(n);
@@ -548,14 +555,15 @@ TEST(JetComponentTest, ReusesSparseCacheWhenPackedDegreeBucketsAndBlockCountsCha
       ctx.partition.setup(graph, k, 0.1);
       auto p_graph = make_p_graph(graph, k, partition);
       KaMinPar::reseed(42);
-      retained.initialize(p_graph.graph());
-      retained.refine(p_graph, ctx.partition);
+      retained->initialize(p_graph.graph());
+      retained->refine(p_graph, ctx.partition);
 
       auto reference = make_p_graph(graph, k, partition);
-      JetRefiner fresh(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+      auto fresh =
+          make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
       KaMinPar::reseed(42);
-      fresh.initialize(reference.graph());
-      fresh.refine(reference, ctx.partition);
+      fresh->initialize(reference.graph());
+      fresh->refine(reference, ctx.partition);
       EXPECT_TRUE(metrics::is_feasible(p_graph, ctx.partition));
       for (NodeID u = 0; u < graph.n(); ++u) {
         EXPECT_EQ(p_graph.block(u), reference.block(u));
@@ -599,9 +607,10 @@ TEST(JetComponentTest, SparseOptionSupportsFullWeightsInSortedGraph) {
   ctx.partition.setup(graph, k, 0.03);
   auto p_graph = make_p_graph(graph, k, partition);
   const EdgeWeight initial_cut = metrics::edge_cut(p_graph);
-  JetRefiner refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
-  refiner.initialize(p_graph.graph());
-  refiner.refine(p_graph, ctx.partition);
+  auto refiner =
+      make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+  refiner->initialize(p_graph.graph());
+  refiner->refine(p_graph, ctx.partition);
   EXPECT_TRUE(metrics::is_feasible(p_graph, ctx.partition));
   EXPECT_LE(metrics::edge_cut(p_graph), initial_cut);
 }
@@ -626,9 +635,10 @@ TEST(JetComponentTest, SparseOptionRefinesSortedGraphWithBothBalancers) {
     ctx.refinement.jet.balancing_algorithm = balancer;
     ctx.partition.setup(graph, k, 0.03);
     auto p_graph = make_p_graph(graph, k, partition);
-    JetRefiner refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
-    refiner.initialize(p_graph.graph());
-    EXPECT_TRUE(refiner.refine(p_graph, ctx.partition));
+    auto refiner =
+        make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+    refiner->initialize(p_graph.graph());
+    EXPECT_TRUE(refiner->refine(p_graph, ctx.partition));
     EXPECT_TRUE(metrics::is_feasible(p_graph, ctx.partition));
     EXPECT_EQ(metrics::edge_cut(p_graph), 0);
   }
@@ -662,9 +672,10 @@ TEST(JetComponentTest, SparseAndOnTheFlyPreserveMovesWithOneThread) {
     ctx.partition.setup(graph, 8, 0.1);
     auto p_graph = make_p_graph(graph, 8, partition);
     KaMinPar::reseed(42);
-    JetRefiner refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
-    refiner.initialize(p_graph.graph());
-    refiner.refine(p_graph, ctx.partition);
+    auto refiner =
+        make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+    refiner->initialize(p_graph.graph());
+    refiner->refine(p_graph, ctx.partition);
     std::vector<BlockID> result(graph.n());
     for (NodeID u = 0; u < graph.n(); ++u) {
       result[u] = p_graph.block(u);
@@ -686,9 +697,10 @@ TEST(JetComponentTest, DoesNotRollbackToInfeasibleLowerCutInput) {
   auto p_graph = make_p_graph(graph, 4, std::vector<BlockID>(graph.n(), 0));
   ASSERT_EQ(metrics::edge_cut(p_graph), 0);
   ASSERT_FALSE(metrics::is_balanced(p_graph, ctx.partition));
-  JetRefiner refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
-  refiner.initialize(p_graph.graph());
-  refiner.refine(p_graph, ctx.partition);
+  auto refiner =
+      make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+  refiner->initialize(p_graph.graph());
+  refiner->refine(p_graph, ctx.partition);
   EXPECT_TRUE(metrics::is_balanced(p_graph, ctx.partition));
 }
 
@@ -700,9 +712,10 @@ TEST(JetComponentTest, RetainsBalanceProgressWhenWeightedPackingIsImpossible) {
   ctx.refinement.jet.num_iterations = 3;
   auto p_graph = make_p_graph(graph, 2, {0, 0, 0});
   const BlockWeight initial_overload = metrics::total_overload(p_graph, ctx.partition);
-  JetRefiner refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
-  refiner.initialize(p_graph.graph());
-  refiner.refine(p_graph, ctx.partition);
+  auto refiner =
+      make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+  refiner->initialize(p_graph.graph());
+  refiner->refine(p_graph, ctx.partition);
   EXPECT_LT(metrics::total_overload(p_graph, ctx.partition), initial_overload);
   EXPECT_EQ(metrics::total_overload(p_graph, ctx.partition), 4);
 }
@@ -721,9 +734,10 @@ TEST(JetComponentTest, PreservesConfiguredMinimumWeights) {
   for (const auto balancer : {JetBalancingAlgorithm::OVERLOAD, JetBalancingAlgorithm::JET}) {
     ctx.refinement.jet.balancing_algorithm = balancer;
     auto p_graph = make_p_graph(graph, 8, partition);
-    JetRefiner refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
-    refiner.initialize(p_graph.graph());
-    refiner.refine(p_graph, ctx.partition);
+    auto refiner =
+        make_jet_refiner(ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters());
+    refiner->initialize(p_graph.graph());
+    refiner->refine(p_graph, ctx.partition);
     EXPECT_TRUE(metrics::is_balanced(p_graph, ctx.partition));
     EXPECT_TRUE(metrics::is_min_balanced(p_graph, ctx.partition));
   }

@@ -5,10 +5,9 @@
  * @author: Daniel Seemaier
  * @date:   29.09.2021
  ******************************************************************************/
-#include "kaminpar-shm/coarsening/clustering/lp_clusterer.h"
-
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <span>
 
 #include <tbb/concurrent_vector.h>
@@ -22,12 +21,16 @@
 #include "kaminpar-shm/algorithms/label_propagation/node_processing.h"
 #include "kaminpar-shm/algorithms/label_propagation/parallel_rating_map.h"
 #include "kaminpar-shm/algorithms/label_propagation/rating_map_pool.h"
+#include "kaminpar-shm/coarsening/clusterer.h"
+#include "kaminpar-shm/coarsening/components.h"
+#include "kaminpar-shm/datastructures/graph.h"
 
 #include "kaminpar-common/datastructures/cache_aligned_vector.h"
 #include "kaminpar-common/heap_profiler.h"
 #include "kaminpar-common/timer.h"
 
 namespace kaminpar::shm {
+namespace {
 
 using ClusteringRatingMaps = lp::RatingMapPool<NodeID, EdgeWeight>;
 
@@ -71,8 +74,6 @@ public:
   CacheAlignedVector<lp::ClusteringSelector::RatedSelection> local_selections;
   lp::RoundStatistics statistics;
 };
-
-namespace {
 
 template <typename Graph> class LPClusteringRunner {
 public:
@@ -178,29 +179,27 @@ private:
   ChunkShuffledIterationOrder &_chunk_shuffled;
 };
 
-} // namespace
-
-class LPClusteringImplWrapper {
+class LPClustering final : public Clusterer {
 public:
-  explicit LPClusteringImplWrapper(const LabelPropagationCoarseningContext &config)
+  explicit LPClustering(const LabelPropagationCoarseningContext &config)
       : _lp_ctx(config),
         _chunk_shuffled(_permutations) {}
 
-  void set_max_cluster_weight(const NodeWeight max_cluster_weight) {
+  void set_max_cluster_weight(const NodeWeight max_cluster_weight) final {
     _max_cluster_weight = max_cluster_weight;
   }
 
-  void set_desired_cluster_count(const NodeID count) {
+  void set_desired_cluster_count(const NodeID count) final {
     _desired_cluster_count = count;
   }
 
-  void set_communities(const std::span<const NodeID> communities) {
+  void set_communities(const std::span<const NodeID> communities) final {
     _communities = communities;
   }
 
   void compute_clustering(
       StaticArray<NodeID> &clustering, const Graph &graph, const bool free_memory_afterwards
-  ) {
+  ) final {
     _workspace.state.set_max_cluster_weight(_max_cluster_weight);
     _workspace.state.set_desired_num_clusters(_desired_cluster_count);
     _workspace.state.set_communities(_communities);
@@ -231,27 +230,16 @@ private:
   std::span<const NodeID> _communities;
 };
 
-LPClustering::LPClustering(const LabelPropagationCoarseningContext &config)
-    : _impl_wrapper(std::make_unique<LPClusteringImplWrapper>(config)) {}
+} // namespace
 
-LPClustering::~LPClustering() = default;
-
-void LPClustering::set_max_cluster_weight(const NodeWeight max_cluster_weight) {
-  _impl_wrapper->set_max_cluster_weight(max_cluster_weight);
-}
-
-void LPClustering::set_desired_cluster_count(const NodeID count) {
-  _impl_wrapper->set_desired_cluster_count(count);
-}
-
-void LPClustering::set_communities(std::span<const NodeID> communities) {
-  _impl_wrapper->set_communities(communities);
-}
-
-void LPClustering::compute_clustering(
-    StaticArray<NodeID> &clustering, const Graph &graph, const bool free_memory_afterwards
-) {
-  _impl_wrapper->compute_clustering(clustering, graph, free_memory_afterwards);
-}
+constinit const ClusteringComponent lp_clusterer_component{
+    .id = ClusteringAlgorithm::LABEL_PROPAGATION,
+    .name = "lp",
+    .aliases = {},
+    .capabilities = {component::Storage::ANY, component::MinimumWeights::SUPPORTED, true},
+    .make = [](const ClusterCoarseningContext &config) -> std::unique_ptr<Clusterer> {
+      return std::make_unique<LPClustering>(config.lp);
+    },
+};
 
 } // namespace kaminpar::shm

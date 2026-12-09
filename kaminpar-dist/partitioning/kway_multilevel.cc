@@ -5,23 +5,41 @@
  * @author: Daniel Seemaier
  * @date:   25.10.2021
  ******************************************************************************/
-#include "kaminpar-dist/partitioning/kway_multilevel.h"
-
 #include "kaminpar-mpi/wrapper.h"
 
+#include "kaminpar-dist/catalog.h"
 #include "kaminpar-dist/coarsening/coarsener.h"
 #include "kaminpar-dist/datastructures/distributed_graph.h"
 #include "kaminpar-dist/datastructures/distributed_partitioned_graph.h"
+#include "kaminpar-dist/dkaminpar.h"
 #include "kaminpar-dist/factories.h"
 #include "kaminpar-dist/graphutils/replicator.h"
 #include "kaminpar-dist/logger.h"
 #include "kaminpar-dist/metrics.h"
+#include "kaminpar-dist/partitioning/partitioner.h"
 #include "kaminpar-dist/partitioning/utilities.h"
 #include "kaminpar-dist/timer.h"
 
 #include "kaminpar-shm/metrics.h"
 
 namespace kaminpar::dist {
+
+class KWayMultilevelPartitioner : public Partitioner {
+public:
+  KWayMultilevelPartitioner(const DistributedGraph &input_graph, const Context &input_ctx);
+
+  KWayMultilevelPartitioner(const KWayMultilevelPartitioner &) = delete;
+  KWayMultilevelPartitioner &operator=(const KWayMultilevelPartitioner &) = delete;
+
+  KWayMultilevelPartitioner(KWayMultilevelPartitioner &&) noexcept = default;
+  KWayMultilevelPartitioner &operator=(KWayMultilevelPartitioner &&) = delete;
+
+  DistributedPartitionedGraph partition() final;
+
+private:
+  const DistributedGraph &_input_graph;
+  const Context &_input_ctx;
+};
 
 namespace {
 
@@ -191,5 +209,17 @@ DistributedPartitionedGraph KWayMultilevelPartitioner::partition() {
 
   return dist_p_graph;
 }
+
+constinit const PartitionerComponent kway_scheme{
+    PartitioningMode::KWAY,
+    "multilevel/kway",
+    {},
+    {component::Storage::CSR | component::Storage::COMPRESSED,
+     component::MinimumWeights::UNSUPPORTED,
+     false},
+    [](const Context &ctx, const DistributedGraph &graph) -> std::unique_ptr<Partitioner> {
+      return std::make_unique<KWayMultilevelPartitioner>(graph, ctx);
+    },
+};
 
 } // namespace kaminpar::dist

@@ -13,11 +13,12 @@
 #include <gtest/gtest.h>
 #include <tbb/global_control.h>
 
+#include "kaminpar-dist/catalog.h"
 #include "kaminpar-dist/datastructures/distributed_graph.h"
 #include "kaminpar-dist/datastructures/distributed_partitioned_graph.h"
 #include "kaminpar-dist/metrics.h"
-#include "kaminpar-dist/refinement/balancer/node_balancer.h"
 #include "kaminpar-dist/refinement/gains/on_the_fly_gain_cache.h"
+#include "kaminpar-dist/refinement/refiner.h"
 
 #include "kaminpar-common/random.h"
 
@@ -189,8 +190,8 @@ TEST_P(CapacityMaskLifecycleTest, RefreshesAfterMovesAndKeepsWeightedAndLargeBlo
   ctx.refinement.node_balancer.enable_sequential_balancing = false;
   ctx.refinement.node_balancer.enable_parallel_balancing = true;
   ctx.refinement.node_balancer.max_num_rounds = 100;
-  NodeBalancerFactory factory(ctx.refinement.node_balancer, ctx.partition.k);
-  auto balancer = factory.create(p_graph, ctx.partition);
+  auto factory = node_balancer_component.make(ctx);
+  auto balancer = factory->create(p_graph, ctx.partition);
 
   ASSERT_TRUE(metrics::is_feasible(p_graph, ctx.partition));
   balancer->initialize();

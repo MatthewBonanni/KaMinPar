@@ -23,12 +23,12 @@
 
 #include "kaminpar-mpi/wrapper.h"
 
-#include "kaminpar-dist/coarsening/clustering/lp/global_lp_clusterer.h"
+#include "kaminpar-dist/catalog.h"
 #include "kaminpar-dist/coarsening/clustering/lp/local_lp_clusterer.h"
 #include "kaminpar-dist/datastructures/distributed_graph.h"
 #include "kaminpar-dist/distributed_label_propagation.h"
 #include "kaminpar-dist/metrics.h"
-#include "kaminpar-dist/refinement/lp/clp_refiner.h"
+#include "kaminpar-dist/refinement/refiner.h"
 
 #include "kaminpar-common/random.h"
 
@@ -67,8 +67,8 @@ TEST_P(GlobalLPPhaseTest, WeightedMultiChunkLabelsMatchOwnersAfterEveryReuse) {
   ctx.coarsening.global_lp.enforce_cluster_weights = sync_weights;
   ctx.coarsening.global_lp.active_set_strategy = active_set_strategy;
   ctx.coarsening.global_lp.prevent_cyclic_moves = true;
-  GlobalLPClusterer clusterer(ctx.coarsening.global_lp, ctx.parallel);
-  clusterer.set_max_cluster_weight(global_n * 4);
+  auto clusterer = global_lp_clusterer_component.make(ctx.coarsening, ctx.parallel);
+  clusterer->set_max_cluster_weight(global_n * 4);
 
   std::unordered_set<GlobalNodeID> initial_foreign_ids;
   for (const NodeID u : graph.ghost_nodes()) {
@@ -78,7 +78,7 @@ TEST_P(GlobalLPPhaseTest, WeightedMultiChunkLabelsMatchOwnersAfterEveryReuse) {
   for (const int seed : {7, 8, 9}) {
     Random::instance().reinit(seed);
     StaticArray<GlobalNodeID> labels(graph.total_n(), static_array::noinit);
-    clusterer.cluster(labels, graph);
+    clusterer->cluster(labels, graph);
     std::vector<GlobalNodeID> owned(labels.begin(), labels.begin() + graph.n());
     std::vector<GlobalNodeID> all_labels(global_n);
     MPI_Allgather(
@@ -136,8 +136,8 @@ TEST(LocalLPPhaseTest, InitializesAndReusesWeightsWithEveryGhostPolicy) {
     Context ctx = create_default_context();
     ctx.coarsening.local_lp.ignore_ghost_nodes = ignore_ghosts;
     ctx.coarsening.local_lp.keep_ghost_clusters = keep_ghost_clusters;
-    LocalLPClusterer clusterer(ctx.coarsening.local_lp);
-    clusterer.set_max_cluster_weight(8);
+    auto clusterer = make_local_lp_clusterer(ctx.coarsening.local_lp);
+    clusterer->set_max_cluster_weight(8);
 
     for (const NodeID n : {8, 16, 4, 0}) {
       const GlobalNodeID global_n = size * n;
@@ -162,12 +162,12 @@ TEST(LocalLPPhaseTest, InitializesAndReusesWeightsWithEveryGhostPolicy) {
                                  << " use_communities=" << use_communities
         );
         if (use_communities) {
-          clusterer.set_communities(communities);
+          clusterer->set_communities(communities);
         } else {
-          clusterer.clear_communities();
+          clusterer->clear_communities();
         }
         StaticArray<GlobalNodeID> global_labels(graph.total_n(), static_array::noinit);
-        clusterer.cluster(global_labels, graph);
+        clusterer->cluster(global_labels, graph);
         std::vector<GlobalNodeID> owner_labels(global_n);
         mpi::allgather(global_labels.data(), n, owner_labels.data(), n, graph.communicator());
         for (const NodeID u : graph.all_nodes()) {
@@ -176,7 +176,7 @@ TEST(LocalLPPhaseTest, InitializesAndReusesWeightsWithEveryGhostPolicy) {
           EXPECT_EQ(global_labels[u] / n, graph.local_to_global_node(u) / n);
         }
         StaticArray<NodeID> local_labels(graph.total_n(), static_array::noinit);
-        clusterer.cluster_local(local_labels, graph);
+        clusterer->cluster_local(local_labels, graph);
         std::vector<NodeWeight> weights(n);
         for (const NodeID u : graph.nodes()) {
           ASSERT_LT(local_labels[u], n);
@@ -220,12 +220,11 @@ TEST(ColoredLPPhaseTest, SharedActiveSetPreservesFeasiblePartitionsAndGhostLabel
     ctx.parallel.num_threads = 1;
     ctx.parallel.num_mpis = size;
     ctx.refinement.colored_lp.use_active_set = use_active_set;
-    ColoredLPRefiner refiner(
-        ctx.refinement.colored_lp, ctx.parallel, ctx.partition.global_n, p_graph, p_ctx
-    );
+    auto factory = colored_lp_component.make(ctx);
+    auto refiner = factory->create(p_graph, p_ctx);
     const GlobalEdgeWeight cut_before = metrics::edge_cut(p_graph);
-    refiner.initialize();
-    refiner.refine();
+    refiner->initialize();
+    refiner->refine();
     EXPECT_LE(metrics::edge_cut(p_graph), cut_before);
     EXPECT_TRUE(metrics::is_feasible(p_graph, p_ctx));
     EXPECT_TRUE(debug::validate_partition(p_graph));

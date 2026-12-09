@@ -5,60 +5,85 @@
  * @author: Daniel Seemaier
  * @date:   19.12.2022
  ******************************************************************************/
-#include "kaminpar-dist/coarsening/clustering/hem/hem_lp_clusterer.h"
-
 #include <functional>
+#include <memory>
 
 #include <tbb/enumerable_thread_specific.h>
 
 #include "kaminpar-mpi/wrapper.h"
 
+#include "kaminpar-dist/catalog.h"
+#include "kaminpar-dist/coarsening/clusterer.h"
+
 namespace kaminpar::dist {
 
-HEMLPClusterer::HEMLPClusterer(std::unique_ptr<Clusterer> hem, std::unique_ptr<Clusterer> lp)
-    : _lp(std::move(lp)),
-      _hem(std::move(hem)) {}
+namespace {
 
-void HEMLPClusterer::set_max_cluster_weight(const GlobalNodeWeight weight) {
-  _lp->set_max_cluster_weight(weight);
-  _hem->set_max_cluster_weight(weight);
-}
+class HEMLPClusterer final : public Clusterer {
+public:
+  HEMLPClusterer(std::unique_ptr<Clusterer> hem, std::unique_ptr<Clusterer> lp)
+      : _lp(std::move(lp)),
+        _hem(std::move(hem)) {}
 
-void HEMLPClusterer::cluster(StaticArray<GlobalNodeID> &clustering, const DistributedGraph &graph) {
-  _graph = &graph;
+  void set_max_cluster_weight(const GlobalNodeWeight weight) final {
+    _lp->set_max_cluster_weight(weight);
+    _hem->set_max_cluster_weight(weight);
+  }
 
-  if (_fallback) {
-    _lp->cluster(clustering, graph);
-  } else {
+  void cluster(StaticArray<GlobalNodeID> &clustering, const DistributedGraph &graph) final {
+    if (_fallback) {
+      _lp->cluster(clustering, graph);
+      return;
+    }
+
     _hem->cluster(clustering, graph);
-
-    // If the matching shrinks the graph by less than 10%, switch to label propagation
-    // @todo make this configurable
-    const GlobalNodeID new_size = compute_size_after_matching_contraction(clustering);
+    // Switch to label propagation if matching shrinks the graph by less than 10%.
+    const GlobalNodeID new_size = compute_size_after_matching_contraction(clustering, graph);
     if (1.0 * new_size / graph.global_n() > 0.9) {
       _fallback = true;
-      cluster(clustering, graph);
+      _lp->cluster(clustering, graph);
     }
   }
-}
 
-GlobalNodeID HEMLPClusterer::compute_size_after_matching_contraction(
-    const StaticArray<GlobalNodeID> &clustering
-) {
-  tbb::enumerable_thread_specific<NodeID> num_matched_edges_ets;
-  _graph->reified([&](const auto &graph) {
-    graph.pfor_nodes([&](const NodeID u) {
-      if (clustering[u] != graph.local_to_global_node(u)) {
-        ++num_matched_edges_ets.local();
-      }
+private:
+  static GlobalNodeID compute_size_after_matching_contraction(
+      const StaticArray<GlobalNodeID> &clustering, const DistributedGraph &graph
+  ) {
+    tbb::enumerable_thread_specific<NodeID> num_matched_edges_ets;
+    graph.reified([&](const auto &concrete_graph) {
+      concrete_graph.pfor_nodes([&](const NodeID u) {
+        if (clustering[u] != concrete_graph.local_to_global_node(u)) {
+          ++num_matched_edges_ets.local();
+        }
+      });
     });
-  });
 
-  const NodeID num_matched_edges = num_matched_edges_ets.combine(std::plus{});
-  const GlobalNodeID num_matched_edges_globally =
-      mpi::allreduce<GlobalNodeID>(num_matched_edges, MPI_SUM, _graph->communicator());
+    const NodeID num_matched_edges = num_matched_edges_ets.combine(std::plus{});
+    const GlobalNodeID num_matched_edges_globally =
+        mpi::allreduce<GlobalNodeID>(num_matched_edges, MPI_SUM, graph.communicator());
+    return graph.global_n() - num_matched_edges_globally;
+  }
 
-  return _graph->global_n() - num_matched_edges_globally;
-}
+  bool _fallback = false;
+  std::unique_ptr<Clusterer> _lp;
+  std::unique_ptr<Clusterer> _hem;
+};
+
+} // namespace
+
+constinit const ClusteringComponent global_hem_lp_clusterer_component{
+    ClusteringAlgorithm::GLOBAL_HEM_LP,
+    "global-hem-lp",
+    {"hem-lp"},
+    "Run heavy edge matching followed by label propagation.",
+    {component::Storage::ANY, component::MinimumWeights::UNSUPPORTED, false},
+    [](const CoarseningContext &config,
+       const ParallelContext &parallel) -> std::unique_ptr<Clusterer> {
+      return std::make_unique<HEMLPClusterer>(
+          global_hem_clusterer_component.make(config, parallel),
+          global_lp_clusterer_component.make(config, parallel)
+      );
+    },
+};
 
 } // namespace kaminpar::dist

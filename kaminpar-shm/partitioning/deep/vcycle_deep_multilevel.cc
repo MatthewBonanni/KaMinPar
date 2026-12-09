@@ -5,14 +5,33 @@
  * @author: Daniel Seemaier
  * @date:   31.10.2024
  ******************************************************************************/
-#include "kaminpar-shm/partitioning/deep/vcycle_deep_multilevel.h"
+#include <tbb/enumerable_thread_specific.h>
 
+#include "kaminpar-shm/datastructures/graph.h"
 #include "kaminpar-shm/kaminpar.h"
 #include "kaminpar-shm/partitioning/catalog.h"
 #include "kaminpar-shm/partitioning/deep/deep_multilevel.h"
 #include "kaminpar-shm/partitioning/partition_utils.h"
+#include "kaminpar-shm/partitioning/partitioner.h"
 
 namespace kaminpar::shm {
+
+class VcycleDeepMultilevelPartitioner : public Partitioner {
+public:
+  VcycleDeepMultilevelPartitioner(const Graph &input_graph, const Context &input_ctx);
+
+  VcycleDeepMultilevelPartitioner(const VcycleDeepMultilevelPartitioner &) = delete;
+  VcycleDeepMultilevelPartitioner &operator=(const VcycleDeepMultilevelPartitioner &) = delete;
+
+  VcycleDeepMultilevelPartitioner(VcycleDeepMultilevelPartitioner &&) = delete;
+  VcycleDeepMultilevelPartitioner &operator=(VcycleDeepMultilevelPartitioner &&) = delete;
+
+  PartitionedGraph partition() final;
+
+private:
+  const Graph &_input_graph;
+  const Context &_input_ctx;
+};
 
 namespace {
 
@@ -134,7 +153,7 @@ PartitionedGraph VcycleDeepMultilevelPartitioner::partition() {
     KASSERT(
         !ctx.partitioning.restrict_vcycle_refinement || communities.empty() ||
             [&] {
-              reified(p_graph, [&](const auto &graph) {
+              reified(p_graph.graph(), [&](const auto &graph) {
                 for (const NodeID u : graph.nodes()) {
                   graph.adjacent_nodes(u, [&](const NodeID v) {
                     KASSERT(

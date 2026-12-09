@@ -5,8 +5,6 @@
  * @author: Daniel Seemaier
  * @date:   14.03.2023
  ******************************************************************************/
-#include "kaminpar-shm/refinement/fm/fm_refiner.h"
-
 #include <algorithm>
 #include <mutex>
 
@@ -21,8 +19,10 @@
 #include "kaminpar-shm/refinement/fm/border_nodes.h"
 #include "kaminpar-shm/refinement/fm/general_stats.h"
 #include "kaminpar-shm/refinement/fm/node_tracker.h"
+#include "kaminpar-shm/refinement/fm/parameters.h"
 #include "kaminpar-shm/refinement/fm/stopping_policies.h"
 #include "kaminpar-shm/refinement/gains/on_the_fly_gain_cache.h"
+#include "kaminpar-shm/refinement/refiner.h"
 
 #include "kaminpar-common/datastructures/shared_binary_heap.h"
 #include "kaminpar-common/logger.h"
@@ -510,6 +510,8 @@ private:
 
 } // namespace fm
 
+namespace {
+
 template <typename Graph, template <typename> typename GainCacheTemplate>
 class FMRefinerCore : public Refiner {
   using GainCache = GainCacheTemplate<Graph>;
@@ -705,35 +707,29 @@ std::unique_ptr<Refiner> create_fm_core(FMParameters ctx, const Graph &graph) {
   }
 }
 
-namespace fm {
+class FMRefiner final : public Refiner {
+public:
+  explicit FMRefiner(FMParameters ctx) : _ctx(ctx) {}
 
-std::unique_ptr<Refiner> create_fm_core(FMParameters ctx, const Graph &abstract_graph) {
-  return reified(
-      abstract_graph, [&]<typename Graph>(const Graph &graph) -> std::unique_ptr<Refiner> {
-        return ::kaminpar::shm::create_fm_core<const Graph>(ctx, graph);
-      }
-  );
-}
+  std::string name() const final {
+    return "FM";
+  }
 
-} // namespace fm
+  void initialize(const Graph &graph) final {
+    _core = reified(graph, [&]<typename ConcreteGraph>(const ConcreteGraph &concrete_graph) {
+      return create_fm_core<const ConcreteGraph>(_ctx, concrete_graph);
+    });
+    _core->initialize(graph);
+  }
 
-FMRefiner::FMRefiner(FMParameters input_ctx) : _ctx(input_ctx) {}
-FMRefiner::~FMRefiner() = default;
+  bool refine(PartitionedGraph &p_graph, const PartitionContext &p_ctx) final {
+    return _core->refine(p_graph, p_ctx);
+  }
 
-std::string FMRefiner::name() const {
-  return "FM";
-}
-
-void FMRefiner::initialize(const Graph &graph) {
-  _core = fm::create_fm_core(_ctx, graph);
-  _core->initialize(graph);
-}
-
-bool FMRefiner::refine(PartitionedGraph &p_graph, const PartitionContext &p_ctx) {
-  return _core->refine(p_graph, p_ctx);
-}
-
-namespace {
+private:
+  FMParameters _ctx;
+  std::unique_ptr<Refiner> _core;
+};
 
 void print_config(const RefinementContext &r_ctx, std::ostream &out) {
   if (r_ctx.includes_algorithm(RefinementAlgorithm::KWAY_FM) ||

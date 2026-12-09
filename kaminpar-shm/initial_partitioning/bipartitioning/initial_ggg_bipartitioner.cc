@@ -5,18 +5,35 @@
  * @author: Daniel Seemaier
  * @date:   21.09.2021
  ******************************************************************************/
-#include "kaminpar-shm/initial_partitioning/bipartitioning/initial_ggg_bipartitioner.h"
-
 #include <algorithm>
 
 #include "kaminpar-shm/datastructures/csr_graph.h"
 #include "kaminpar-shm/initial_partitioning/bipartitioning/catalog.h"
+#include "kaminpar-shm/initial_partitioning/bipartitioning/initial_flat_bipartitioner.h"
 #include "kaminpar-shm/kaminpar.h"
 
 #include "kaminpar-common/assert.h"
+#include "kaminpar-common/datastructures/binary_heap.h"
+#include "kaminpar-common/datastructures/marker.h"
 #include "kaminpar-common/random.h"
 
 namespace kaminpar::shm {
+
+class InitialGGGBipartitioner : public InitialFlatBipartitioner {
+public:
+  InitialGGGBipartitioner() = default;
+
+  void init(const CSRGraph &graph, const PartitionContext &p_ctx) final;
+
+protected:
+  void fill_bipartition() final;
+
+private:
+  [[nodiscard]] EdgeWeight compute_gain(NodeID u) const;
+
+  BinaryMinHeap<EdgeWeight> _queue{0};
+  Marker<> _marker{0};
+};
 
 void InitialGGGBipartitioner::init(const CSRGraph &graph, const PartitionContext &p_ctx) {
   InitialFlatBipartitioner::init(graph, p_ctx);

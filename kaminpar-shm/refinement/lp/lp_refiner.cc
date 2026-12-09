@@ -5,9 +5,8 @@
  * @author: Daniel Seemaier
  * @date:   30.09.2021
  ******************************************************************************/
-#include "kaminpar-shm/refinement/lp/lp_refiner.h"
-
 #include <limits>
+#include <memory>
 #include <span>
 
 #include "kaminpar-shm/algorithms/iteration_order.h"
@@ -16,12 +15,16 @@
 #include "kaminpar-shm/algorithms/label_propagation/node_processing.h"
 #include "kaminpar-shm/algorithms/label_propagation/rating_map_pool.h"
 #include "kaminpar-shm/context.h"
+#include "kaminpar-shm/datastructures/graph.h"
+#include "kaminpar-shm/datastructures/partitioned_graph.h"
 #include "kaminpar-shm/refinement/catalog.h"
+#include "kaminpar-shm/refinement/refiner.h"
 
 #include "kaminpar-common/heap_profiler.h"
 #include "kaminpar-common/timer.h"
 
 namespace kaminpar::shm {
+namespace {
 
 using BalancedRatingMaps =
     lp::RatingMapPool<BlockID, EdgeWeight, lp::adaptive_rating_map::SparseMap>;
@@ -46,8 +49,6 @@ public:
   BalancedRatingMaps rating_maps;
   lp::RoundStatistics statistics;
 };
-
-namespace {
 
 template <typename Graph> class LPRefinementRunner {
   static constexpr std::size_t kInfiniteIterations = std::numeric_limits<std::size_t>::max();
@@ -122,15 +123,17 @@ private:
   ChunkShuffledIterationOrder &_chunk_shuffled;
 };
 
-} // namespace
-
-class LPRefinerImplWrapper {
+class LabelPropagationRefiner final : public Refiner {
 public:
-  explicit LPRefinerImplWrapper(const LabelPropagationRefinementContext &config)
+  explicit LabelPropagationRefiner(const LabelPropagationRefinementContext &config)
       : _lp_ctx(config),
         _chunk_shuffled(_permutations) {}
 
-  void initialize(const Graph &graph) {
+  std::string name() const final {
+    return "Label Propagation";
+  }
+
+  void initialize(const Graph &graph) final {
     if (_lp_ctx.iteration_order == LabelPropagationIterationOrder::IN_ORDER) {
       _in_order.initialize(graph.n());
     } else {
@@ -138,11 +141,11 @@ public:
     }
   }
 
-  bool refine(PartitionedGraph &p_graph, const PartitionContext &p_ctx) {
+  bool refine(PartitionedGraph &p_graph, const PartitionContext &p_ctx) final {
     SCOPED_HEAP_PROFILER("Label Propagation");
     SCOPED_TIMER("Label Propagation");
 
-    return reified(p_graph, [&]<typename ConcreteGraph>(const ConcreteGraph &graph) {
+    return reified(p_graph.graph(), [&]<typename ConcreteGraph>(const ConcreteGraph &graph) {
       return LPRefinementRunner<ConcreteGraph>(
                  graph,
                  p_graph,
@@ -157,7 +160,7 @@ public:
     });
   }
 
-  void set_communities(const std::span<const NodeID> communities) {
+  void set_communities(const std::span<const NodeID> communities) final {
     _communities = communities;
   }
 
@@ -171,29 +174,6 @@ private:
 
   std::span<const NodeID> _communities;
 };
-
-LabelPropagationRefiner::LabelPropagationRefiner(const LabelPropagationRefinementContext &config)
-    : _impl_wrapper(std::make_unique<LPRefinerImplWrapper>(config)) {}
-
-LabelPropagationRefiner::~LabelPropagationRefiner() = default;
-
-std::string LabelPropagationRefiner::name() const {
-  return "Label Propagation";
-}
-
-void LabelPropagationRefiner::initialize(const Graph &graph) {
-  _impl_wrapper->initialize(graph);
-}
-
-bool LabelPropagationRefiner::refine(PartitionedGraph &p_graph, const PartitionContext &p_ctx) {
-  return _impl_wrapper->refine(p_graph, p_ctx);
-}
-
-void LabelPropagationRefiner::set_communities(std::span<const NodeID> communities) {
-  _impl_wrapper->set_communities(communities);
-}
-
-namespace {
 
 void print_config(const RefinementContext &r_ctx, std::ostream &out) {
   if (r_ctx.includes_algorithm(RefinementAlgorithm::LABEL_PROPAGATION) ||

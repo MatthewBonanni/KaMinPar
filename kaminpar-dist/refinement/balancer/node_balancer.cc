@@ -5,23 +5,27 @@
  * @author: Daniel Seemaier
  * @date:   12.04.2022
  ******************************************************************************/
-#include "kaminpar-dist/refinement/balancer/node_balancer.h"
-
 #include <cstdint>
 #include <limits>
 #include <type_traits>
+#include <variant>
 
 #include "kaminpar-mpi/wrapper.h"
 
 #include "kaminpar-dist/catalog.h"
 #include "kaminpar-dist/context_io.h"
+#include "kaminpar-dist/datastructures/distributed_compressed_graph.h"
+#include "kaminpar-dist/datastructures/distributed_csr_graph.h"
 #include "kaminpar-dist/datastructures/distributed_partitioned_graph.h"
+#include "kaminpar-dist/dkaminpar.h"
+#include "kaminpar-dist/factories.h"
 #include "kaminpar-dist/graphutils/communication.h"
 #include "kaminpar-dist/logger.h"
 #include "kaminpar-dist/metrics.h"
 #include "kaminpar-dist/refinement/balancer/reductions.h"
 #include "kaminpar-dist/refinement/balancer/weight_buckets.h"
 #include "kaminpar-dist/refinement/gains/on_the_fly_gain_cache.h"
+#include "kaminpar-dist/refinement/refiner.h"
 #include "kaminpar-dist/timer.h"
 
 #ifdef KAMINPAR_EXPERIMENTAL
@@ -37,6 +41,54 @@
 #define HEAVY assert::heavy
 
 namespace kaminpar::dist {
+
+class NodeBalancerFactory : public GlobalRefinerFactory {
+  using CSRGainCache = OnTheFlyGainCache<DistributedCSRGraph>;
+  using CompressedGainCache = OnTheFlyGainCache<DistributedCompressedGraph>;
+
+public:
+  NodeBalancerFactory(const NodeBalancerContext &config, const BlockID input_k);
+
+  NodeBalancerFactory(const NodeBalancerFactory &) = delete;
+  NodeBalancerFactory &operator=(const NodeBalancerFactory &) = delete;
+
+  NodeBalancerFactory(NodeBalancerFactory &&) noexcept = default;
+  NodeBalancerFactory &operator=(NodeBalancerFactory &&) = delete;
+
+  std::unique_ptr<GlobalRefiner>
+  create(DistributedPartitionedGraph &p_graph, const PartitionContext &p_ctx) final;
+
+private:
+  const NodeBalancerContext &_config;
+  BlockID _input_k;
+  std::variant<std::monostate, CSRGainCache, CompressedGainCache> _gain_cache;
+};
+
+template <typename GainCache>
+class NodeBalancerWithDecoupledGainCacheFactory : public GlobalRefinerFactory {
+public:
+  NodeBalancerWithDecoupledGainCacheFactory(
+      const NodeBalancerContext &config, const BlockID input_k, GainCache &gain_cache
+  );
+
+  NodeBalancerWithDecoupledGainCacheFactory(const NodeBalancerWithDecoupledGainCacheFactory &) =
+      delete;
+  NodeBalancerWithDecoupledGainCacheFactory &
+  operator=(const NodeBalancerWithDecoupledGainCacheFactory &) = delete;
+
+  NodeBalancerWithDecoupledGainCacheFactory(NodeBalancerWithDecoupledGainCacheFactory &&) noexcept =
+      default;
+  NodeBalancerWithDecoupledGainCacheFactory &
+  operator=(NodeBalancerWithDecoupledGainCacheFactory &&) = delete;
+
+  std::unique_ptr<GlobalRefiner>
+  create(DistributedPartitionedGraph &p_graph, const PartitionContext &p_ctx) final;
+
+private:
+  const NodeBalancerContext &_config;
+  BlockID _input_k;
+  GainCache &_gain_cache;
+};
 
 namespace {
 
@@ -858,16 +910,6 @@ std::unique_ptr<GlobalRefiner> NodeBalancerWithDecoupledGainCacheFactory<GainCac
   );
 }
 
-template class NodeBalancerWithDecoupledGainCacheFactory<OnTheFlyGainCache<DistributedCSRGraph>>;
-
-#ifdef KAMINPAR_EXPERIMENTAL
-template class NodeBalancerWithDecoupledGainCacheFactory<
-    CompactHashingGainCache<DistributedCSRGraph>>;
-
-template class NodeBalancerWithDecoupledGainCacheFactory<
-    LazyCompactHashingGainCache<DistributedCSRGraph>>;
-#endif // KAMINPAR_EXPERIMENTAL
-
 namespace {
 
 void print_config(const RefinementContext &ctx, const ParallelContext &, std::ostream &out) {
@@ -919,5 +961,51 @@ constinit const RefinerComponent node_balancer_component{
     },
     print_config
 };
+
+namespace factory {
+
+template <typename GainCache>
+std::unique_ptr<GlobalRefinerFactory> create_refiner_with_decoupled_gain_cache(
+    const NodeBalancerContext &config,
+    BlockID input_k,
+    const RefinementAlgorithm algorithm,
+    GainCache &gain_cache
+) {
+  const auto &selected = component::lookup(refiner_components(), algorithm);
+  if (!selected.accepts_external_gain_cache) {
+    throw std::invalid_argument(std::string(selected.name) + " cannot use an external gain cache");
+  }
+  return std::make_unique<NodeBalancerWithDecoupledGainCacheFactory<GainCache>>(
+      config, input_k, gain_cache
+  );
+}
+
+template std::unique_ptr<GlobalRefinerFactory>
+create_refiner_with_decoupled_gain_cache<OnTheFlyGainCache<DistributedCSRGraph>>(
+    const NodeBalancerContext &config,
+    BlockID input_k,
+    const RefinementAlgorithm algorithm,
+    OnTheFlyGainCache<DistributedCSRGraph> &gain_cache
+);
+
+#ifdef KAMINPAR_EXPERIMENTAL
+template std::unique_ptr<GlobalRefinerFactory>
+create_refiner_with_decoupled_gain_cache<CompactHashingGainCache<DistributedCSRGraph>>(
+    const NodeBalancerContext &config,
+    BlockID input_k,
+    const RefinementAlgorithm algorithm,
+    CompactHashingGainCache<DistributedCSRGraph> &gain_cache
+);
+
+template std::unique_ptr<GlobalRefinerFactory>
+create_refiner_with_decoupled_gain_cache<LazyCompactHashingGainCache<DistributedCSRGraph>>(
+    const NodeBalancerContext &config,
+    BlockID input_k,
+    const RefinementAlgorithm algorithm,
+    LazyCompactHashingGainCache<DistributedCSRGraph> &gain_cache
+);
+#endif // KAMINPAR_EXPERIMENTAL
+
+} // namespace factory
 
 } // namespace kaminpar::dist

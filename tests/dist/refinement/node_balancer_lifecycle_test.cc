@@ -11,10 +11,11 @@
 
 #include "dist/distributed_graph_builder.h"
 
+#include "kaminpar-dist/catalog.h"
 #include "kaminpar-dist/datastructures/distributed_graph.h"
 #include "kaminpar-dist/datastructures/distributed_partitioned_graph.h"
 #include "kaminpar-dist/metrics.h"
-#include "kaminpar-dist/refinement/balancer/node_balancer.h"
+#include "kaminpar-dist/refinement/refiner.h"
 
 namespace kaminpar::dist {
 
@@ -53,8 +54,8 @@ TEST_P(NodeBalancerLifecycleTest, FeasibleCallsCanPrecedeAndFollowRealBalancing)
     ctx.refinement.node_balancer.par_high_degree_update_thresold =
         high_degree_shortcut ? 0 : std::numeric_limits<EdgeID>::max();
     ctx.refinement.node_balancer.par_high_degree_update_interval = 1;
-    NodeBalancerFactory factory(ctx.refinement.node_balancer, ctx.partition.k);
-    auto balancer = factory.create(p_graph, ctx.partition);
+    auto factory = node_balancer_component.make(ctx);
+    auto balancer = factory->create(p_graph, ctx.partition);
 
     ASSERT_TRUE(metrics::is_feasible(p_graph, ctx.partition));
     balancer->initialize();

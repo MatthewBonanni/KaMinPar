@@ -522,11 +522,11 @@ Clusters build_local_clusters(
     const LocalLabelPropagationCoarseningContext &local_lp,
     ClustersMemoryContext m_ctx
 ) {
-  LocalLPClusterer clusterer(local_lp);
-  clusterer.set_max_cluster_weight(max_weight);
+  auto clusterer = make_local_lp_clusterer(local_lp);
+  clusterer->set_max_cluster_weight(max_weight);
 
   StaticArray<NodeID> clustering(p_graph.total_n(), static_array::noinit);
-  clusterer.cluster_local(clustering, p_graph.graph());
+  clusterer->cluster_local(clustering, p_graph.graph());
 
   std::vector<NodeID> cluster_to_move_set(p_graph.n());
   std::vector<NodeID> cluster_sizes(p_graph.n());

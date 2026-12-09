@@ -10,7 +10,8 @@
 
 #include "kaminpar-shm/initial_partitioning/refinement/initial_fm_refiner.h"
 #include "kaminpar-shm/metrics.h"
-#include "kaminpar-shm/refinement/fm/fm_refiner.h"
+#include "kaminpar-shm/refinement/catalog.h"
+#include "kaminpar-shm/refinement/refiner.h"
 
 namespace kaminpar::shm {
 namespace {
@@ -36,9 +37,9 @@ void refine_with_min_weights(
 
   tbb::task_arena arena(num_threads);
   arena.execute([&] {
-    FMRefiner refiner({ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads});
-    refiner.initialize(p_graph.graph());
-    refiner.refine(p_graph, ctx.partition);
+    auto refiner = fm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+    refiner->initialize(p_graph.graph());
+    refiner->refine(p_graph, ctx.partition);
   });
 
   for (const BlockID b : p_graph.blocks()) {

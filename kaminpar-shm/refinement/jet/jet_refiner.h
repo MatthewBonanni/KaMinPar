@@ -98,29 +98,7 @@ private:
 
 } // namespace jet
 
-template <typename Graph> class JetRefinerImpl;
-
-class JetRefiner : public Refiner {
-public:
-  JetRefiner(const JetRefinementContext &config, GainCacheParameters cache_parameters);
-  ~JetRefiner() override;
-
-  JetRefiner(const JetRefiner &) = delete;
-  JetRefiner &operator=(const JetRefiner &) = delete;
-
-  JetRefiner(JetRefiner &&) noexcept = default;
-  JetRefiner &operator=(JetRefiner &&) = delete;
-
-  [[nodiscard]] std::string name() const final;
-
-  void initialize(const Graph &graph) final;
-
-  bool refine(PartitionedGraph &p_graph, const PartitionContext &p_ctx) final;
-
-private:
-  const JetRefinementContext &_config;
-  GainCacheParameters _cache_parameters;
-  std::unique_ptr<ReifiedGraphComponent<JetRefinerImpl>> _impl;
-};
+std::unique_ptr<Refiner>
+make_jet_refiner(const JetRefinementContext &config, GainCacheParameters cache_parameters);
 
 } // namespace kaminpar::shm

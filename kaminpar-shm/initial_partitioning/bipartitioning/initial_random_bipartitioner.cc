@@ -5,12 +5,23 @@
  * @author: Daniel Seemaier
  * @date:   21.09.2021
  ******************************************************************************/
-#include "kaminpar-shm/initial_partitioning/bipartitioning/initial_random_bipartitioner.h"
-
 #include "kaminpar-shm/initial_partitioning/bipartitioning/catalog.h"
+#include "kaminpar-shm/initial_partitioning/bipartitioning/initial_flat_bipartitioner.h"
 #include "kaminpar-shm/kaminpar.h"
 
+#include "kaminpar-common/random.h"
+
 namespace kaminpar::shm {
+
+class InitialRandomBipartitioner : public InitialFlatBipartitioner {
+public:
+  InitialRandomBipartitioner() = default;
+
+protected:
+  void fill_bipartition() final;
+
+  Random &_rand = Random::instance();
+};
 
 void InitialRandomBipartitioner::fill_bipartition() {
   for (const NodeID u : _graph->nodes()) {

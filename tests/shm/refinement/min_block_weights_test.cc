@@ -175,11 +175,11 @@ TEST(JetMinBlockWeightsTest, RejectsUnderloadingMovesAndUsesAvailableSlack) {
             ctx.partition.setup_min_block_weights({1, leaf_minimum});
             auto p_graph = make_p_graph(graph, 2, partition);
             arena.execute([&] {
-              JetRefiner refiner(
+              auto refiner = make_jet_refiner(
                   ctx.refinement.jet, ctx.refinement.kway_fm.gain_cache_parameters()
               );
-              refiner.initialize(p_graph.graph());
-              refiner.refine(p_graph, ctx.partition);
+              refiner->initialize(p_graph.graph());
+              refiner->refine(p_graph, ctx.partition);
             });
 
             EXPECT_TRUE(metrics::is_balanced(p_graph, ctx.partition));

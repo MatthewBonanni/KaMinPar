@@ -13,12 +13,14 @@
 
 #include "kaminpar-io/kaminpar_io.h"
 
-#include "kaminpar-shm/coarsening/clustering/lp_clusterer.h"
 #include "kaminpar-shm/coarsening/max_cluster_weights.h"
 #include "kaminpar-shm/context.h"
+#include "kaminpar-shm/datastructures/graph.h"
+#include "kaminpar-shm/factories.h"
 #include "kaminpar-shm/graphutils/permutator.h"
 
 #include "kaminpar-common/console_io.h"
+#include "kaminpar-common/datastructures/static_array.h"
 #include "kaminpar-common/logger.h"
 #include "kaminpar-common/random.h"
 #include "kaminpar-common/timer.h"
@@ -103,13 +105,14 @@ int main(int argc, char *argv[]) {
     });
   }
 
-  LPClustering lp_clustering(ctx.coarsening.clustering.lp);
-  lp_clustering.set_max_cluster_weight(
+  ctx.coarsening.clustering.algorithm = ClusteringAlgorithm::LABEL_PROPAGATION;
+  auto lp_clustering = factory::create_clusterer(ctx.coarsening.clustering);
+  lp_clustering->set_max_cluster_weight(
       compute_max_cluster_weight<NodeWeight>(
           ctx.coarsening, ctx.partition, graph->n(), graph->total_node_weight()
       )
   );
-  lp_clustering.set_desired_cluster_count(0);
+  lp_clustering->set_desired_cluster_count(0);
 
   GLOBAL_TIMER.reset();
 
@@ -119,7 +122,7 @@ int main(int argc, char *argv[]) {
   STOP_HEAP_PROFILER();
   START_HEAP_PROFILER("Label Propagation");
   TIMED_SCOPE("Label Propagation") {
-    lp_clustering.compute_clustering(clustering, *graph, false);
+    lp_clustering->compute_clustering(clustering, *graph, false);
   };
   STOP_HEAP_PROFILER();
   DISABLE_HEAP_PROFILER();

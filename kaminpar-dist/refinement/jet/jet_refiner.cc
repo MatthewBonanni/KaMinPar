@@ -6,8 +6,6 @@
  * @author: Daniel Seemaier
  * @date:   02.05.2023
  ******************************************************************************/
-#include "kaminpar-dist/refinement/jet/jet_refiner.h"
-
 #include <tbb/concurrent_vector.h>
 #include <tbb/parallel_invoke.h>
 
@@ -20,6 +18,7 @@
 #include "kaminpar-dist/logger.h"
 #include "kaminpar-dist/metrics.h"
 #include "kaminpar-dist/refinement/gains/on_the_fly_gain_cache.h"
+#include "kaminpar-dist/refinement/refiner.h"
 #include "kaminpar-dist/refinement/snapshooter.h"
 #include "kaminpar-dist/timer.h"
 
@@ -31,6 +30,30 @@
 #define HEAVY assert::heavy
 
 namespace kaminpar::dist {
+
+struct JetRefinerInputs {
+  const JetRefinementContext &config;
+  const NodeBalancerContext &balancer;
+  BlockID input_k;
+  GlobalNodeID input_n;
+};
+
+class JetRefinerFactory : public GlobalRefinerFactory {
+public:
+  explicit JetRefinerFactory(JetRefinerInputs inputs);
+
+  JetRefinerFactory(const JetRefinerFactory &) = delete;
+  JetRefinerFactory &operator=(const JetRefinerFactory &) = delete;
+
+  JetRefinerFactory(JetRefinerFactory &&) noexcept = default;
+  JetRefinerFactory &operator=(JetRefinerFactory &&) = delete;
+
+  std::unique_ptr<GlobalRefiner>
+  create(DistributedPartitionedGraph &p_graph, const PartitionContext &p_ctx) final;
+
+private:
+  JetRefinerInputs _inputs;
+};
 
 namespace {
 

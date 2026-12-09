@@ -12,19 +12,7 @@
 #include "kaminpar-dist/catalog.h"
 #include "kaminpar-dist/datastructures/distributed_graph.h"
 #include "kaminpar-dist/dkaminpar.h"
-#include "kaminpar-dist/refinement/balancer/node_balancer.h"
 #include "kaminpar-dist/refinement/multi_refiner.h"
-
-// Gain caches
-#include "kaminpar-dist/refinement/gains/on_the_fly_gain_cache.h"
-
-#ifdef KAMINPAR_EXPERIMENTAL
-#include "kaminpar-dist/refinement/gains/compact_hashing_gain_cache.h"
-#include "kaminpar-dist/refinement/gains/lazy_compact_hashing_gain_cache.h"
-#endif // KAMINPAR_EXPERIMENTAL
-
-// Coarsening
-#include "kaminpar-dist/coarsening/global_cluster_coarsener.h"
 
 namespace kaminpar::dist::factory {
 
@@ -66,48 +54,6 @@ std::unique_ptr<GlobalRefinerFactory> create_refiner(const Context &ctx) {
 
   return std::make_unique<MultiRefinerFactory>(std::move(factories), ctx.refinement.algorithms);
 }
-
-template <typename GainCache>
-std::unique_ptr<GlobalRefinerFactory> create_refiner_with_decoupled_gain_cache(
-    const NodeBalancerContext &config,
-    BlockID input_k,
-    const RefinementAlgorithm algorithm,
-    GainCache &gain_cache
-) {
-  const auto &selected = component::lookup(refiner_components(), algorithm);
-  if (!selected.accepts_external_gain_cache) {
-    throw std::invalid_argument(std::string(selected.name) + " cannot use an external gain cache");
-  }
-  return std::make_unique<NodeBalancerWithDecoupledGainCacheFactory<GainCache>>(
-      config, input_k, gain_cache
-  );
-}
-
-template std::unique_ptr<GlobalRefinerFactory>
-create_refiner_with_decoupled_gain_cache<OnTheFlyGainCache<DistributedCSRGraph>>(
-    const NodeBalancerContext &config,
-    BlockID input_k,
-    const RefinementAlgorithm algorithm,
-    OnTheFlyGainCache<DistributedCSRGraph> &gain_cache
-);
-
-#ifdef KAMINPAR_EXPERIMENTAL
-template std::unique_ptr<GlobalRefinerFactory>
-create_refiner_with_decoupled_gain_cache<CompactHashingGainCache<DistributedCSRGraph>>(
-    const NodeBalancerContext &config,
-    BlockID input_k,
-    const RefinementAlgorithm algorithm,
-    CompactHashingGainCache<DistributedCSRGraph> &gain_cache
-);
-
-template std::unique_ptr<GlobalRefinerFactory>
-create_refiner_with_decoupled_gain_cache<LazyCompactHashingGainCache<DistributedCSRGraph>>(
-    const NodeBalancerContext &config,
-    BlockID input_k,
-    const RefinementAlgorithm algorithm,
-    LazyCompactHashingGainCache<DistributedCSRGraph> &gain_cache
-);
-#endif // KAMINPAR_EXPERIMENTAL
 
 std::unique_ptr<Coarsener> create_coarsener(const Context &ctx) {
   return global_coarsener_component.make(ctx.coarsening, ctx.partition, create_clusterer(ctx));

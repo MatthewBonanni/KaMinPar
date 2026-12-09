@@ -8,35 +8,21 @@
  ******************************************************************************/
 #pragma once
 
+#include <memory>
+
 #include "kaminpar-dist/coarsening/clusterer.h"
 #include "kaminpar-dist/datastructures/distributed_graph.h"
 #include "kaminpar-dist/dkaminpar.h"
 
 namespace kaminpar::dist {
 
-class LocalLPClusterer : public Clusterer {
+class LocalClusterer : public Clusterer {
 public:
-  explicit LocalLPClusterer(const LocalLabelPropagationCoarseningContext &config);
-
-  LocalLPClusterer(const LocalLPClusterer &) = delete;
-  LocalLPClusterer &operator=(const LocalLPClusterer &) = delete;
-
-  LocalLPClusterer(LocalLPClusterer &&) = default;
-  LocalLPClusterer &operator=(LocalLPClusterer &&) = default;
-
-  ~LocalLPClusterer() override;
-
-  void set_communities(const StaticArray<BlockID> &communities) final;
-  void clear_communities() final;
-
-  void set_max_cluster_weight(GlobalNodeWeight weight) final;
-
   // Owned vertices receive representatives in this rank's local numbering.
-  void cluster_local(StaticArray<NodeID> &clustering, const DistributedGraph &graph);
-  void cluster(StaticArray<GlobalNodeID> &clustering, const DistributedGraph &graph) final;
-
-private:
-  std::unique_ptr<class LocalLPClusteringImplWrapper> _impl;
+  virtual void cluster_local(StaticArray<NodeID> &clustering, const DistributedGraph &graph) = 0;
 };
+
+std::unique_ptr<LocalClusterer>
+make_local_lp_clusterer(const LocalLabelPropagationCoarseningContext &config);
 
 } // namespace kaminpar::dist

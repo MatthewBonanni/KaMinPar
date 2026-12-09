@@ -5,9 +5,11 @@
  * @author: Daniel Seemaier
  * @date:   19.12.2022
  ******************************************************************************/
-#include "kaminpar-dist/coarsening/clustering/hem/hem_clusterer.h"
+#include <memory>
 
 #include "kaminpar-dist/algorithms/greedy_node_coloring.h"
+#include "kaminpar-dist/catalog.h"
+#include "kaminpar-dist/coarsening/clusterer.h"
 #include "kaminpar-dist/graphutils/communication.h"
 
 #include "kaminpar-common/parallel/loops.h"
@@ -446,40 +448,29 @@ private:
   StaticArray<GlobalNodeID> _matching;
 };
 
-//
-// Private interface
-//
+namespace {
 
-class HEMClustererImplWrapper {
+class HEMClusterer final : public Clusterer {
 public:
-  HEMClustererImplWrapper(const HEMCoarseningContext &config, const ParallelContext &parallel)
+  HEMClusterer(const HEMCoarseningContext &config, const ParallelContext &parallel)
       : _config(config),
         _parallel(parallel) {}
 
-  void set_max_cluster_weight(const GlobalNodeWeight max_cluster_weight) {
+  void set_max_cluster_weight(const GlobalNodeWeight max_cluster_weight) final {
     _max_cluster_weight = max_cluster_weight;
-    _impl.if_present([&](auto &impl) { impl.set_max_cluster_weight(_max_cluster_weight); });
   }
 
-  void cluster(StaticArray<GlobalNodeID> &matching, const DistributedGraph &graph) {
-    const auto compute_cluster = [&](auto &impl, const auto &graph) {
-      impl.setup(_memory_context);
-      impl.cluster(matching, graph);
-      _memory_context = impl.release();
-    };
-
+  void cluster(StaticArray<GlobalNodeID> &matching, const DistributedGraph &graph) final {
     graph.reified([&]<typename Graph>(const Graph &concrete_graph) {
-      compute_cluster(ensure_impl<Graph>(), concrete_graph);
+      auto &impl = _impl.ensure<Graph>(_config, _parallel);
+      impl.set_max_cluster_weight(_max_cluster_weight);
+      impl.setup(_memory_context);
+      impl.cluster(matching, concrete_graph);
+      _memory_context = impl.release();
     });
   }
 
 private:
-  template <typename Graph> HEMClustererImpl<Graph> &ensure_impl() {
-    HEMClustererImpl<Graph> &impl = _impl.ensure<Graph>(_config, _parallel);
-    impl.set_max_cluster_weight(_max_cluster_weight);
-    return impl;
-  }
-
   HEMCoarseningContext _config;
   ParallelContext _parallel;
   ReifiedGraphComponent<HEMClustererImpl> _impl;
@@ -487,21 +478,18 @@ private:
   GlobalNodeWeight _max_cluster_weight = 0;
 };
 
-//
-// Public interface
-//
+} // namespace
 
-HEMClusterer::HEMClusterer(const HEMCoarseningContext &config, const ParallelContext &parallel)
-    : _impl_wrapper(std::make_unique<HEMClustererImplWrapper>(config, parallel)) {}
-
-HEMClusterer::~HEMClusterer() = default;
-
-void HEMClusterer::set_max_cluster_weight(const GlobalNodeWeight max_cluster_weight) {
-  _impl_wrapper->set_max_cluster_weight(max_cluster_weight);
-}
-
-void HEMClusterer::cluster(StaticArray<GlobalNodeID> &matching, const DistributedGraph &graph) {
-  _impl_wrapper->cluster(matching, graph);
-}
+constinit const ClusteringComponent global_hem_clusterer_component{
+    ClusteringAlgorithm::GLOBAL_HEM,
+    "global-hem",
+    {"hem"},
+    "Run distributed heavy edge matching.",
+    {component::Storage::ANY, component::MinimumWeights::UNSUPPORTED, false},
+    [](const CoarseningContext &config,
+       const ParallelContext &parallel) -> std::unique_ptr<Clusterer> {
+      return std::make_unique<HEMClusterer>(config.hem, parallel);
+    },
+};
 
 } // namespace kaminpar::dist

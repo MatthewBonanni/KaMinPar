@@ -5,7 +5,7 @@
  * @author: Daniel Seemaier
  * @date:   30.09.2021
  ******************************************************************************/
-#include "kaminpar-dist/refinement/lp/lp_refiner.h"
+#include <memory>
 
 #include <mpi.h>
 
@@ -20,6 +20,7 @@
 #include "kaminpar-dist/graphutils/communication.h"
 #include "kaminpar-dist/metrics.h"
 #include "kaminpar-dist/refinement/lp/lp_stats.h"
+#include "kaminpar-dist/refinement/refiner.h"
 
 #include "kaminpar-common/datastructures/rating_map.h"
 #include "kaminpar-common/math.h"
@@ -33,8 +34,6 @@ namespace {
 SET_STATISTICS_FROM_GLOBAL();
 SET_DEBUG(false);
 
-} // namespace
-
 struct LPRefinerConfig : public LabelPropagationConfig {
   using RatingMap = ::kaminpar::RatingMap<EdgeWeight, BlockID>;
   using Graph = DistributedGraph;
@@ -47,53 +46,37 @@ struct LPRefinerConfig : public LabelPropagationConfig {
   static constexpr bool kUseActiveSetStrategy = false;
 };
 
-struct LPRefinerMemoryContext : public LabelPropagationMemoryContext<LPRefinerConfig::RatingMap> {
-  StaticArray<BlockID> next_partition;
-  StaticArray<EdgeWeight> gains;
-  StaticArray<BlockWeight> block_weights;
-};
-
 template <typename Graph>
-class LPRefinerImpl final : public LabelPropagation<LPRefinerImpl<Graph>, LPRefinerConfig, Graph> {
-  using Base = LabelPropagation<LPRefinerImpl<Graph>, LPRefinerConfig, Graph>;
+class BatchedLPRefiner final
+    : public GlobalRefiner,
+      public LabelPropagation<BatchedLPRefiner<Graph>, LPRefinerConfig, Graph> {
+  using Base = LabelPropagation<BatchedLPRefiner<Graph>, LPRefinerConfig, Graph>;
   using Config = LPRefinerConfig;
 
 public:
-  LPRefinerImpl(
+  BatchedLPRefiner(
       const LabelPropagationRefinementContext &config,
       const ParallelContext &parallel,
-      const DistributedPartitionedGraph &p_graph
+      const Graph &graph,
+      DistributedPartitionedGraph &p_graph,
+      const PartitionContext &p_ctx
   )
       : _lp_ctx(config),
-        _par_ctx(parallel) {
+        _par_ctx(parallel),
+        _concrete_graph(graph),
+        _p_graph(&p_graph),
+        _p_ctx(&p_ctx) {
     Base::set_max_degree(_lp_ctx.active_high_degree_threshold);
-    Base::preinitialize(p_graph.total_n(), p_graph.n(), p_graph.k());
   }
 
-  void setup(LPRefinerMemoryContext &memory_context) {
-    Base::setup(memory_context);
-    _next_partition = std::move(memory_context.next_partition);
-    _gains = std::move(memory_context.gains);
-    _block_weights = std::move(memory_context.block_weights);
-  }
+  void initialize() final {}
 
-  LPRefinerMemoryContext release() {
-    return {
-        Base::release(),
-        std::move(_next_partition),
-        std::move(_gains),
-        std::move(_block_weights),
-    };
-  }
-
-  void
-  refine(const Graph &graph, DistributedPartitionedGraph &p_graph, const PartitionContext &p_ctx) {
+  bool refine() final {
+    const Graph &graph = _concrete_graph;
+    Base::preinitialize(_p_graph->total_n(), _p_graph->n(), _p_graph->k());
     TIMER_BARRIER(graph.communicator());
     SCOPED_HEAP_PROFILER("Label Propagation");
     SCOPED_TIMER("Label Propagation");
-
-    _p_graph = &p_graph;
-    _p_ctx = &p_ctx;
 
     TIMED_SCOPE("Allocation") {
       if (_next_partition.size() < graph.n()) {
@@ -102,8 +85,8 @@ public:
       if (_gains.size() < graph.n()) {
         _gains.resize(graph.n());
       }
-      if (_block_weights.size() < p_graph.k()) {
-        _block_weights.resize(p_graph.k());
+      if (_block_weights.size() < _p_graph->k()) {
+        _block_weights.resize(_p_graph->k());
       }
       Base::allocate();
     };
@@ -130,6 +113,7 @@ public:
 
     IFSTATS(_stats.cut_after = metrics::edge_cut(*_p_graph));
     IFSTATS(_stats.print(graph.communicator()));
+    return false;
   }
 
 private:
@@ -470,9 +454,10 @@ private:
 
   const LabelPropagationRefinementContext &_lp_ctx;
   const ParallelContext &_par_ctx;
+  const Graph &_concrete_graph;
 
-  DistributedPartitionedGraph *_p_graph = nullptr;
-  const PartitionContext *_p_ctx = nullptr;
+  DistributedPartitionedGraph *const _p_graph;
+  const PartitionContext *const _p_ctx;
 
   StaticArray<BlockID> _next_partition;
   StaticArray<EdgeWeight> _gains;
@@ -481,72 +466,27 @@ private:
   lp::RefinerStatistics _stats;
 };
 
-//
-// Private interface
-//
-
-class LPRefinerImplWrapper {
+class LPRefinerFactory final : public GlobalRefinerFactory {
 public:
-  LPRefinerImplWrapper(
-      const LabelPropagationRefinementContext &config, const ParallelContext &parallel
-  )
+  LPRefinerFactory(const LabelPropagationRefinementContext &config, const ParallelContext &parallel)
       : _config(config),
         _parallel(parallel) {}
 
-  void refine(DistributedPartitionedGraph &p_graph, const PartitionContext &p_ctx) {
-    const auto refine = [&](auto &impl, const auto &graph) {
-      impl.setup(_memory_context);
-      impl.refine(graph, p_graph, p_ctx);
-      _memory_context = impl.release();
-    };
-
-    p_graph.reified([&]<typename Graph>(const Graph &graph) {
-      refine(_impl.ensure<Graph>(_config, _parallel, p_graph), graph);
-    });
+  std::unique_ptr<GlobalRefiner>
+  create(DistributedPartitionedGraph &p_graph, const PartitionContext &p_ctx) final {
+    return p_graph.reified(
+        [&]<typename Graph>(const Graph &graph) -> std::unique_ptr<GlobalRefiner> {
+          return std::make_unique<BatchedLPRefiner<Graph>>(
+              _config, _parallel, graph, p_graph, p_ctx
+          );
+        }
+    );
   }
 
 private:
   const LabelPropagationRefinementContext &_config;
   const ParallelContext &_parallel;
-  ReifiedGraphComponent<LPRefinerImpl> _impl;
-  LPRefinerMemoryContext _memory_context;
 };
-
-//
-// Public interface
-//
-
-LPRefinerFactory::LPRefinerFactory(
-    const LabelPropagationRefinementContext &config, const ParallelContext &parallel
-)
-    : _config(config),
-      _parallel(parallel) {}
-
-std::unique_ptr<GlobalRefiner>
-LPRefinerFactory::create(DistributedPartitionedGraph &p_graph, const PartitionContext &p_ctx) {
-  return std::make_unique<LPRefiner>(_config, _parallel, p_graph, p_ctx);
-}
-
-LPRefiner::LPRefiner(
-    const LabelPropagationRefinementContext &config,
-    const ParallelContext &parallel,
-    DistributedPartitionedGraph &p_graph,
-    const PartitionContext &p_ctx
-)
-    : _impl(std::make_unique<LPRefinerImplWrapper>(config, parallel)),
-      _p_graph(p_graph),
-      _p_ctx(p_ctx) {}
-
-LPRefiner::~LPRefiner() = default;
-
-void LPRefiner::initialize() {}
-
-bool LPRefiner::refine() {
-  _impl->refine(_p_graph, _p_ctx);
-  return false;
-}
-
-namespace {
 
 void print_config(
     const RefinementContext &ctx, const ParallelContext &parallel, std::ostream &out

@@ -5,14 +5,16 @@
  * @author: Daniel Seemaier
  * @date:   28.04.2022
  ******************************************************************************/
-#include "kaminpar-dist/partitioning/deep_multilevel.h"
-
 #include <iomanip>
+#include <list>
+#include <stack>
 
 #include <mpi.h>
 
 #include "kaminpar-mpi/datatype.h"
 
+#include "kaminpar-dist/catalog.h"
+#include "kaminpar-dist/coarsening/coarsener.h"
 #include "kaminpar-dist/datastructures/distributed_graph.h"
 #include "kaminpar-dist/datastructures/distributed_partitioned_graph.h"
 #include "kaminpar-dist/debug.h"
@@ -22,6 +24,7 @@
 #include "kaminpar-dist/graphutils/subgraph_extractor.h"
 #include "kaminpar-dist/logger.h"
 #include "kaminpar-dist/metrics.h"
+#include "kaminpar-dist/partitioning/partitioner.h"
 #include "kaminpar-dist/partitioning/utilities.h"
 #include "kaminpar-dist/timer.h"
 
@@ -32,6 +35,28 @@
 #include "kaminpar-common/math.h"
 
 namespace kaminpar::dist {
+
+class DeepMultilevelPartitioner : public Partitioner {
+public:
+  DeepMultilevelPartitioner(const DistributedGraph &input_graph, const Context &input_ctx);
+
+  DeepMultilevelPartitioner(const DeepMultilevelPartitioner &) = delete;
+  DeepMultilevelPartitioner &operator=(const DeepMultilevelPartitioner &) = delete;
+  DeepMultilevelPartitioner(DeepMultilevelPartitioner &&) noexcept = default;
+  DeepMultilevelPartitioner &operator=(DeepMultilevelPartitioner &&) = delete;
+
+  DistributedPartitionedGraph partition() final;
+
+private:
+  [[nodiscard]] Coarsener *get_current_coarsener();
+  [[nodiscard]] const Coarsener *get_current_coarsener() const;
+
+  const DistributedGraph &_input_graph;
+  const Context &_input_ctx;
+
+  std::list<DistributedGraph> _replicated_graphs;
+  std::stack<std::unique_ptr<Coarsener>> _coarseners;
+};
 
 namespace {
 
@@ -433,5 +458,17 @@ const Coarsener *DeepMultilevelPartitioner::get_current_coarsener() const {
   KASSERT(!_coarseners.empty());
   return _coarseners.top().get();
 }
+
+constinit const PartitionerComponent deep_scheme{
+    PartitioningMode::DEEP,
+    "multilevel/deep",
+    {},
+    {component::Storage::CSR | component::Storage::COMPRESSED,
+     component::MinimumWeights::UNSUPPORTED,
+     false},
+    [](const Context &ctx, const DistributedGraph &graph) -> std::unique_ptr<Partitioner> {
+      return std::make_unique<DeepMultilevelPartitioner>(graph, ctx);
+    },
+};
 
 } // namespace kaminpar::dist

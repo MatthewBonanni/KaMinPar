@@ -5,12 +5,12 @@
  * @author: Daniel Seemaier
  * @date:   06.11.2021
  ******************************************************************************/
-#include "kaminpar-dist/initial_partitioning/random_initial_partitioner.h"
-
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
 
+#include "kaminpar-dist/catalog.h"
 #include "kaminpar-dist/dkaminpar.h"
+#include "kaminpar-dist/initial_partitioning/initial_partitioner.h"
 
 #include "kaminpar-shm/datastructures/graph.h"
 #include "kaminpar-shm/datastructures/partitioned_graph.h"
@@ -20,6 +20,20 @@
 #include "kaminpar-common/random.h"
 
 namespace kaminpar::dist {
+
+class RandomInitialPartitioner : public InitialPartitioner {
+public:
+  RandomInitialPartitioner() {}
+
+  RandomInitialPartitioner(const RandomInitialPartitioner &) = delete;
+  RandomInitialPartitioner &operator=(const RandomInitialPartitioner &) = delete;
+
+  RandomInitialPartitioner(RandomInitialPartitioner &&) noexcept = default;
+  RandomInitialPartitioner &operator=(RandomInitialPartitioner &&) = delete;
+
+  shm::PartitionedGraph
+  initial_partition(const shm::Graph &graph, const shm::PartitionContext &p_ctx) override;
+};
 
 shm::PartitionedGraph RandomInitialPartitioner::initial_partition(
     const shm::Graph &graph, const shm::PartitionContext &p_ctx
@@ -35,5 +49,15 @@ shm::PartitionedGraph RandomInitialPartitioner::initial_partition(
 
   return {graph, p_ctx.k, std::move(partition)};
 }
+
+constinit const InitialPartitionerComponent random_initial_partitioner_component{
+    InitialPartitioningAlgorithm::RANDOM,
+    "random",
+    {},
+    {component::Storage::ANY, component::MinimumWeights::UNSUPPORTED, false},
+    [](const InitialPartitioningContext &) -> std::unique_ptr<InitialPartitioner> {
+      return std::make_unique<RandomInitialPartitioner>();
+    },
+};
 
 } // namespace kaminpar::dist

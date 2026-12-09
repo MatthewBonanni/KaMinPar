@@ -5,11 +5,13 @@
  * @author: Daniel Seemaier
  * @date:   06.11.2021
  ******************************************************************************/
-#include "kaminpar-dist/initial_partitioning/kaminpar_initial_partitioner.h"
-
+#include "kaminpar-dist/catalog.h"
+#include "kaminpar-dist/dkaminpar.h"
+#include "kaminpar-dist/initial_partitioning/initial_partitioner.h"
 #include "kaminpar-dist/logger.h"
 
 #include "kaminpar-shm/datastructures/graph.h"
+#include "kaminpar-shm/datastructures/partitioned_graph.h"
 #include "kaminpar-shm/factories.h"
 #include "kaminpar-shm/kaminpar.h"
 
@@ -18,6 +20,23 @@
 #include "kaminpar-common/timer.h"
 
 namespace kaminpar::dist {
+
+class KaMinParInitialPartitioner : public InitialPartitioner {
+public:
+  explicit KaMinParInitialPartitioner(const shm::Context &ctx) : _ctx(ctx) {}
+
+  KaMinParInitialPartitioner(const KaMinParInitialPartitioner &) = delete;
+  KaMinParInitialPartitioner &operator=(const KaMinParInitialPartitioner &) = delete;
+
+  KaMinParInitialPartitioner(KaMinParInitialPartitioner &&) noexcept = default;
+  KaMinParInitialPartitioner &operator=(KaMinParInitialPartitioner &&) = delete;
+
+  shm::PartitionedGraph
+  initial_partition(const shm::Graph &graph, const shm::PartitionContext &p_ctx) override;
+
+private:
+  const shm::Context &_ctx;
+};
 
 namespace {
 
@@ -61,5 +80,17 @@ shm::PartitionedGraph KaMinParInitialPartitioner::initial_partition(
   } restore{was_quiet};
   return shm::factory::create_partitioner(graph, shm_ctx)->partition();
 }
+
+constinit const InitialPartitionerComponent kaminpar_initial_partitioner_component{
+    InitialPartitioningAlgorithm::KAMINPAR,
+    "kaminpar",
+    {},
+    {component::Storage::CSR | component::Storage::COMPRESSED,
+     component::MinimumWeights::UNSUPPORTED,
+     false},
+    [](const InitialPartitioningContext &config) -> std::unique_ptr<InitialPartitioner> {
+      return std::make_unique<KaMinParInitialPartitioner>(config.kaminpar);
+    },
+};
 
 } // namespace kaminpar::dist

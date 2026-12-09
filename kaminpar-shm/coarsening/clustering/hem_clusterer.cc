@@ -3,14 +3,16 @@
  *
  * @file:   hem_clusterer.cc
  ******************************************************************************/
-#include "kaminpar-shm/coarsening/clustering/hem_clusterer.h"
-
 #include <algorithm>
 #include <atomic>
+#include <span>
 
 #include <tbb/parallel_for.h>
 
+#include "kaminpar-shm/coarsening/clusterer.h"
+#include "kaminpar-shm/coarsening/components.h"
 #include "kaminpar-shm/datastructures/graph.h"
+#include "kaminpar-shm/kaminpar.h"
 
 #include "kaminpar-common/assert.h"
 #include "kaminpar-common/datastructures/static_array.h"
@@ -18,6 +20,32 @@
 #include "kaminpar-common/timer.h"
 
 namespace kaminpar::shm {
+
+class HEMClustering : public Clusterer {
+public:
+  HEMClustering() = default;
+
+  HEMClustering(const HEMClustering &) = delete;
+  HEMClustering &operator=(const HEMClustering &) = delete;
+
+  HEMClustering(HEMClustering &&) noexcept = default;
+  HEMClustering &operator=(HEMClustering &&) noexcept = default;
+
+  void set_max_cluster_weight(NodeWeight max_cluster_weight) final;
+  void set_desired_cluster_count(NodeID count) final;
+
+  void set_communities(std::span<const NodeID> communities) final;
+
+  void compute_clustering(
+      StaticArray<NodeID> &clustering, const Graph &graph, bool free_memory_afterwards
+  ) final;
+
+private:
+  NodeWeight _max_cluster_weight = kInvalidNodeWeight;
+  NodeID _desired_cluster_count = 0;
+
+  std::span<const NodeID> _communities;
+};
 
 namespace {
 
@@ -347,5 +375,15 @@ void HEMClustering::compute_clustering(
     KASSERT(validate_matching(clustering, graph), "matching in inconsistent state", assert::heavy);
   });
 }
+
+constinit const ClusteringComponent hem_clusterer_component{
+    ClusteringAlgorithm::HEAVY_EDGE_MATCHING,
+    "hem",
+    {"heavy-edge-matching"},
+    {component::Storage::ANY, component::MinimumWeights::SUPPORTED, true},
+    [](const ClusterCoarseningContext &) -> std::unique_ptr<Clusterer> {
+      return std::make_unique<HEMClustering>();
+    },
+};
 
 } // namespace kaminpar::shm

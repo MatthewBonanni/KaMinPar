@@ -4,6 +4,7 @@
  */
 #include <memory>
 #include <numeric>
+#include <type_traits>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -14,27 +15,22 @@
 #include "tests/shm/graph_helpers.h"
 
 #include "kaminpar-shm/metrics.h"
-#include "kaminpar-shm/refinement/fm/unconstrained_fm_refiner.h"
-#include "kaminpar-shm/refinement/lp/unconstrained_lp_refiner.h"
+#include "kaminpar-shm/refinement/catalog.h"
+#include "kaminpar-shm/refinement/refiner.h"
 
 namespace kaminpar::shm::testing {
 namespace {
 
-template <typename RefinerType> class UnconstrainedMinBlockWeightTest : public ::testing::Test {
+template <typename Component> class UnconstrainedMinBlockWeightTest : public ::testing::Test {
 protected:
-  static RefinerType make_refiner(const Context &ctx) {
-    if constexpr (std::is_same_v<RefinerType, UnconstrainedLabelPropagationRefiner>) {
-      return RefinerType{ctx.refinement.lp, ctx.parallel.num_threads};
-    } else {
-      return RefinerType{
-          FMParameters{ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads}
-      };
-    }
+  static std::unique_ptr<Refiner> make_refiner(const Context &ctx) {
+    return Component::value->make({ctx.refinement, ctx.partition, ctx.parallel});
   }
 };
 
-using UnconstrainedRefiners =
-    ::testing::Types<UnconstrainedLabelPropagationRefiner, UnconstrainedFMRefiner>;
+using UnconstrainedRefiners = ::testing::Types<
+    std::integral_constant<const RefinerComponent *, &ulp_refiner_component>,
+    std::integral_constant<const RefinerComponent *, &ufm_refiner_component>>;
 TYPED_TEST_SUITE(UnconstrainedMinBlockWeightTest, UnconstrainedRefiners);
 
 TYPED_TEST(UnconstrainedMinBlockWeightTest, RejectsAnImprovingMoveThatWouldUnderloadItsSource) {
@@ -46,8 +42,8 @@ TYPED_TEST(UnconstrainedMinBlockWeightTest, RejectsAnImprovingMoveThatWouldUnder
   ctx.partition.setup(graph, {10, 10});
   ctx.partition.setup_min_block_weights({3, 2});
   auto refiner = this->make_refiner(ctx);
-  refiner.initialize(p_graph.graph());
-  refiner.refine(p_graph, ctx.partition);
+  refiner->initialize(p_graph.graph());
+  refiner->refine(p_graph, ctx.partition);
 
   EXPECT_EQ(p_graph.block(0), 0);
   EXPECT_EQ(p_graph.block(1), 1);
@@ -65,8 +61,8 @@ TYPED_TEST(UnconstrainedMinBlockWeightTest, AcceptsAnImprovingMoveDownToAnAsymme
   ctx.partition.setup(graph, {10, 10});
   ctx.partition.setup_min_block_weights({3, 1});
   auto refiner = this->make_refiner(ctx);
-  refiner.initialize(p_graph.graph());
-  refiner.refine(p_graph, ctx.partition);
+  refiner->initialize(p_graph.graph());
+  refiner->refine(p_graph, ctx.partition);
 
   EXPECT_EQ(p_graph.block(0), 0);
   EXPECT_EQ(p_graph.block(1), 1);
@@ -96,10 +92,10 @@ TEST(UnconstrainedLPMinBlockWeightTest, PreservesMinimaWithConcurrentPositiveGai
   ctx.partition.setup_min_block_weights({64, 1});
   for (int repetition = 0; repetition < 8; ++repetition) {
     PartitionedGraph p_graph = make_p_graph(graph, 2, partition);
-    UnconstrainedLabelPropagationRefiner refiner(ctx.refinement.lp, ctx.parallel.num_threads);
-    refiner.initialize(p_graph.graph());
+    auto refiner = ulp_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+    refiner->initialize(p_graph.graph());
     tbb::task_arena arena(32);
-    arena.execute([&] { refiner.refine(p_graph, ctx.partition); });
+    arena.execute([&] { refiner->refine(p_graph, ctx.partition); });
 
     EXPECT_TRUE(metrics::is_min_balanced(p_graph, ctx.partition));
     EXPECT_LE(metrics::edge_cut(p_graph), kLeaves);
@@ -136,11 +132,9 @@ TEST_P(UnconstrainedFMMinBlockWeightRollbackTest, KeepsOnlyFeasiblePrefixes) {
     ctx.refinement.kway_fm.gain_cache_strategy = strategy;
     PartitionedGraph p_graph = make_p_graph(graph, 2, partition);
     const EdgeWeight initial_cut = metrics::edge_cut(p_graph);
-    UnconstrainedFMRefiner refiner(
-        {ctx.refinement.kway_fm, ctx.partition, ctx.parallel.num_threads}
-    );
-    refiner.initialize(p_graph.graph());
-    refiner.refine(p_graph, ctx.partition);
+    auto refiner = ufm_refiner_component.make({ctx.refinement, ctx.partition, ctx.parallel});
+    refiner->initialize(p_graph.graph());
+    refiner->refine(p_graph, ctx.partition);
 
     EXPECT_TRUE(metrics::is_min_balanced(p_graph, ctx.partition));
     EXPECT_LE(metrics::edge_cut(p_graph), initial_cut);

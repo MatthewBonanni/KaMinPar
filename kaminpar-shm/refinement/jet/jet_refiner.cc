@@ -23,6 +23,7 @@
 #include <tbb/parallel_reduce.h>
 
 #include "kaminpar-shm/context.h"
+#include "kaminpar-shm/datastructures/graph.h"
 #include "kaminpar-shm/datastructures/partitioned_graph.h"
 #include "kaminpar-shm/metrics.h"
 #include "kaminpar-shm/refinement/balancer/overload_balancer.h"
@@ -35,6 +36,7 @@
 #include "kaminpar-common/timer.h"
 
 namespace kaminpar::shm {
+namespace {
 
 // The paper balancer updates its cache directly. Also record those moves for
 // incremental cut accounting, including vertices moved repeatedly in one pass.
@@ -458,30 +460,33 @@ private:
   double _final_gain_temp = 0.0;
 };
 
-JetRefiner::JetRefiner(const JetRefinementContext &config, GainCacheParameters cache_parameters)
-    : _config(config),
-      _cache_parameters(cache_parameters),
-      _impl(std::make_unique<ReifiedGraphComponent<JetRefinerImpl>>()) {}
+class JetRefiner final : public Refiner {
+public:
+  JetRefiner(const JetRefinementContext &config, GainCacheParameters cache_parameters)
+      : _config(config),
+        _cache_parameters(cache_parameters) {}
 
-JetRefiner::~JetRefiner() = default;
+  std::string name() const final {
+    return "Jet";
+  }
 
-std::string JetRefiner::name() const {
-  return "Jet";
-}
+  void initialize(const Graph &graph) final {
+    reified(graph, [&]<typename Graph>(const Graph &) {
+      _impl.ensure<Graph>(_config, _cache_parameters).initialize(graph);
+    });
+  }
 
-void JetRefiner::initialize(const Graph &graph) {
-  reified(graph, [&]<typename Graph>(const Graph &) {
-    _impl->ensure<Graph>(_config, _cache_parameters).initialize(graph);
-  });
-}
+  bool refine(PartitionedGraph &p_graph, const PartitionContext &p_ctx) final {
+    return _impl.with(p_graph.graph(), [&](auto &impl, const auto &graph) {
+      return impl.refine(p_graph, graph, p_ctx);
+    });
+  }
 
-bool JetRefiner::refine(PartitionedGraph &p_graph, const PartitionContext &p_ctx) {
-  return _impl->with(p_graph, [&](auto &impl, const auto &graph) {
-    return impl.refine(p_graph, graph, p_ctx);
-  });
-}
-
-namespace {
+private:
+  const JetRefinementContext &_config;
+  GainCacheParameters _cache_parameters;
+  ReifiedGraphComponent<JetRefinerImpl> _impl;
+};
 
 void print_config(const RefinementContext &r_ctx, std::ostream &out) {
   if (r_ctx.includes_algorithm(RefinementAlgorithm::JET)) {
@@ -502,15 +507,18 @@ void print_config(const RefinementContext &r_ctx, std::ostream &out) {
 
 } // namespace
 
+std::unique_ptr<Refiner>
+make_jet_refiner(const JetRefinementContext &config, GainCacheParameters cache_parameters) {
+  return std::make_unique<JetRefiner>(config, cache_parameters);
+}
+
 constinit const RefinerComponent jet_refiner_component{
     .id = RefinementAlgorithm::JET,
     .name = "jet",
     .aliases = {},
     .capabilities = {component::Storage::ANY, component::MinimumWeights::SUPPORTED, false},
     .make = [](RefinerInputs inputs) -> std::unique_ptr<Refiner> {
-      return std::make_unique<JetRefiner>(
-          inputs.config.jet, inputs.config.kway_fm.gain_cache_parameters()
-      );
+      return make_jet_refiner(inputs.config.jet, inputs.config.kway_fm.gain_cache_parameters());
     },
     .print_config = print_config,
 };
